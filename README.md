@@ -427,6 +427,7 @@ ansible-playbook site.yml -e '{"firewall_allowed_ports":[
 | `harden_cron_allow_users` | `[]` | кому ещё разрешены cron и at |
 | `harden_selinux_mode` | `enforcing` | режим SELinux при `harden_mac` |
 | `logrotate_extra_logs`, `logrotate_rotate` | `[]`, `8` | дополнительные логи и число ротаций |
+| `docker_add_admin_to_group` | `true` | администратор в группе `docker` (равносильно root, обходит лог sudo и правила auditd; при `false` используйте `sudo docker`) |
 | `docker_prune_until`, `docker_prune_schedule`, `docker_prune_all_images`, `docker_prune_volumes` | `168h`, `weekly`, `false`, `false` | параметры очистки Docker |
 
 Ограничение: `ssh_allow_groups` не проверяется предполётной проверкой (членство

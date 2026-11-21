@@ -23,6 +23,9 @@ docker_default_bind_ip: ""
 # them; a single container can still opt in with security_opt.
 docker_no_new_privileges: false
 # Add admin_user to the docker group (requires a new login to take effect).
+# Note: membership in the docker group is equivalent to root (a container can
+# mount the host filesystem), and it bypasses the sudo log and the auditd
+# root_exec rule from the hardening role. Set false if you prefer "sudo docker".
 docker_add_admin_to_group: true
 # Packages from the distribution that conflict with Docker CE.
 docker_conflicting_packages_debian:

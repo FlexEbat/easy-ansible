@@ -83,3 +83,4 @@ firewall_allowed_ports: []
 # logrotate_enabled: true        # включён по умолчанию
 # docker_prune_enabled: true     # еженедельная очистка Docker (volumes не трогает)
 # crowdsec_docker_protection: true   # включён по умолчанию: CrowdSec фильтрует и порты Docker
+# docker_add_admin_to_group: false   # группа docker равна root и обходит лог sudo/auditd; тогда используйте sudo docker
