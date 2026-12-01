@@ -1,7 +1,8 @@
 ---
-# Default settings: what a plain run does.
-admin_user: runner
-admin_user_sudo_nopasswd: true
+# Default settings: what a plain run does. The admin user and SSH are left
+# alone: the runner user is not touched and sshd keeps its configuration.
+# admin_user: runner
+# admin_user_sudo_nopasswd: true
 # GitHub runners already have a working network; the trippy download is the
 # only external step that can be flaky, so it is left out of the CI run.
 base_install_trippy: false

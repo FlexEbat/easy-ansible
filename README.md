@@ -364,7 +364,7 @@ ansible-playbook -i inventory.ini verify.yml -K
 | `disable_ipv6` | `true` | отключить IPv6; `false` убирает конфиги (эффект после перезагрузки) |
 | `kernel_rp_filter` | `2` | `rp_filter`: 2 loose (безопасно с VPN/Docker), 1 strict, 0 off |
 | `kernel_log_martians` | `0` | логировать martian-пакеты |
-| `zram_percent` / `zram_algorithm` / `zram_priority` | `25` / `zstd` / `100` | параметры zram |
+| `zram_percent` / `zram_algorithm` / `zram_priority` | `50` / `zstd` / `100` | параметры zram |
 | `fail2ban_ignore_ips` | `[]` | IP и подсети, которые fail2ban никогда не заблокирует (loopback игнорируется всегда) |
 | `fail2ban_maxretry` / `fail2ban_findtime` / `fail2ban_bantime` | `5` / `10m` / `1h` | бан после стольких неудачных входов за указанное время, на указанный срок |
 | `docker_service_enabled` | `true` | включает/выключает Docker |
@@ -510,7 +510,7 @@ ansible-playbook site.yml -e ssh_harden=true -e ssh_password_auth=false \
 
 ### zram
 
-- `/etc/default/zramswap` (пакет `zram-tools`) — `ALGO=zstd`, `PERCENT=25`,
+- `/etc/default/zramswap` (пакет `zram-tools`) — `ALGO=zstd`, `PERCENT=50`,
   `PRIORITY=100`; сервис включается, если доступен модуль/устройство zram.
 - В контейнерах zram не запускается, даже если модуль виден.
 

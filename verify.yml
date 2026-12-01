@@ -123,6 +123,17 @@
       check_mode: false
       when: not (vs.is_container | bool)
 
+    # zramswap is a oneshot unit that stays "active (exited)", which
+    # service_facts reports as stopped, so ask systemd directly.
+    - name: Read the zramswap state
+      ansible.builtin.command:
+        cmd: systemctl is-active zramswap
+      register: verify_zram
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: not (vs.is_container | bool)
+
     - name: Read the groups of the admin user
       ansible.builtin.command:
         argv: [id, -nG, "{{ vs.admin_user }}"]
@@ -302,7 +313,7 @@
                'ok': ((verify_sysctl.stdout_lines | default([]))[1] | default('0') == '1') == (vs.disable_ipv6 | bool)}]
              if not (vs.is_container | bool) and verify_sysctl.rc | default(1) == 0 else [])
           + ([{'name': 'zramswap is running',
-               'ok': (verify_svc['zramswap.service'] | default({})).state | default('') == 'running'
+               'ok': (verify_zram.stdout | default('') | trim) == 'active'
                      or vs.zram_start_failed | bool}]
              if not (vs.is_container | bool) else []) }}
 

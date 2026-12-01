@@ -1,15 +1,15 @@
 ---
-# Everything optional switched on. Password login stays allowed and the SSH
-# port is changed to 2222 (the runner is reached outbound, so it keeps working).
-admin_user: runner
-admin_user_sudo_nopasswd: true
+# Everything optional switched on, except the admin user and SSH: they are
+# left alone (commented out), so CI does not touch the runner user or sshd.
+# admin_user: runner
+# admin_user_sudo_nopasswd: true
 base_install_trippy: false
-ssh_port: 2222
-ssh_harden: true
-ssh_password_auth: true
-ssh_permit_root_login: prohibit-password
-ssh_harden_extra: true
-ssh_modern_crypto: true
+# ssh_port: 2222
+# ssh_harden: true
+# ssh_password_auth: true
+# ssh_permit_root_login: prohibit-password
+# ssh_harden_extra: true
+# ssh_modern_crypto: true
 harden_sysctl: true
 harden_sudo: true
 harden_password_policy: true

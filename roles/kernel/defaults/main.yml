@@ -56,5 +56,5 @@ kernel_hardening_sysctl:
 # zram
 # ---------------------------------------------------------------------------
 zram_algorithm: zstd
-zram_percent: 25
+zram_percent: 50
 zram_priority: 100
