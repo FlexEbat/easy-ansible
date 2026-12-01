@@ -74,7 +74,9 @@
     - {role: base, tags: [base]}
     - {role: admin_user, tags: [users, always]}
     - {role: hardening, tags: [hardening]}
-    - {role: ssh, tags: [ssh]}
+    # sshd configuration is switched off: the playbook does not touch sshd. To
+    # use ssh_harden, ssh_port, ssh_harden_extra, ... uncomment this line.
+    # - {role: ssh, tags: [ssh]}
     - {role: firewall, tags: [firewall]}
     - {role: kernel, tags: [kernel]}
     - {role: fail2ban, tags: [fail2ban]}

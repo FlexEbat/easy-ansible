@@ -50,6 +50,9 @@ firewall_allowed_ports: []
 # auto_reboot: true
 # auto_reboot_time: "04:00"
 
+# ВНИМАНИЕ: настройка sshd выключена, роль ssh закомментирована в site.yml, и
+# все ssh_* ниже ничего не делают. Чтобы ими пользоваться, раскомментируйте
+# строку `- {role: ssh, tags: [ssh]}` в site.yml.
 # Жёсткая настройка sshd. Включайте ПОСЛЕ проверки входа по ключу.
 # ssh_harden: true
 # ssh_password_auth: false
