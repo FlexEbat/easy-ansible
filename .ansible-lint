@@ -1,0 +1,11 @@
+---
+# Style rules that the existing roles were never written for are skipped; real
+# problems (syntax, deprecated or unknown modules, risky file modes, ...) fail.
+profile: basic
+skip_list:
+  - var-naming            # variables are shared across roles on purpose
+  - no-handler            # tasks that must act on their own result
+  - command-instead-of-module
+  - yaml                  # covered by yamllint
+exclude_paths:
+  - .github/

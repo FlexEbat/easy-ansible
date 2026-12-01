@@ -104,12 +104,10 @@ harden_mac: false
 harden_apparmor_grub_dropin: /etc/default/grub.d/99-ansible-apparmor.cfg
 
 # ---------------------------------------------------------------------------
-# auditd (tag: auditd) and Lynis (tag: lynis)
+# auditd (tag: auditd)
 # ---------------------------------------------------------------------------
 harden_auditd: false
 harden_auditd_rules_file: /etc/audit/rules.d/99-ansible.rules
-# Lynis audits the system: sudo lynis audit system.
-harden_lynis: false
 
 # ---------------------------------------------------------------------------
 # logrotate (tag: logrotate). Installs logrotate with its timer and rotates the

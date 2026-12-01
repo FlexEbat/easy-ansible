@@ -4,7 +4,6 @@
 # out), so CI does not touch the runner user or sshd.
 # admin_user: runner
 # admin_user_sudo_nopasswd: true
-base_install_trippy: false
 # ssh_port: 2222
 # ssh_harden: true
 # ssh_password_auth: true
@@ -20,7 +19,6 @@ harden_kernel_modules: true
 harden_cron_at: true
 harden_mac: true
 harden_auditd: true
-harden_lynis: true
 docker_prune_enabled: true
 # Upstream updates between the two runs are not playbook changes.
 base_upgrade_packages: false

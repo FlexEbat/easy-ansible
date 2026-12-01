@@ -6,16 +6,20 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  # Weekly run on the default branch: Debian and Ubuntu keep changing, so this
+  # catches breakage that no commit of ours caused.
+  schedule:
+    - cron: "17 4 * * 1"
 
 jobs:
   syntax:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Install Ansible
         run: |
           python3 -m venv ~/venv
-          ~/venv/bin/pip install ansible
+          ~/venv/bin/pip install ansible==14.6.0
       - name: Syntax check
         run: ~/venv/bin/ansible-playbook -i localhost, -c local site.yml --syntax-check
       - name: Pre-flight checks only
@@ -23,19 +27,32 @@ jobs:
           sudo -E ~/venv/bin/ansible-playbook -i localhost, -c local site.yml
           -e @ci/vars-hardened.yml -e preflight_only=true
 
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install the linters
+        run: |
+          python3 -m venv ~/venv
+          ~/venv/bin/pip install ansible==14.6.0 ansible-lint==26.11.1 yamllint==1.38.0
+      - name: yamllint
+        run: ~/venv/bin/yamllint .
+      - name: ansible-lint
+        run: ~/venv/bin/ansible-lint
+
   idempotency:
-    needs: syntax
+    needs: [syntax, lint]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         profile: [default, hardened]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Install Ansible
         run: |
           python3 -m venv ~/venv
-          ~/venv/bin/pip install ansible
+          ~/venv/bin/pip install ansible==14.6.0
       - name: First run
         run: |
           set -o pipefail
@@ -55,6 +72,24 @@ jobs:
         run: |
           set -o pipefail
           sudo -E ~/venv/bin/ansible-playbook -i localhost, -c local verify.yml 2>&1 | tee verify.log
+      # verify.yml is only worth something if it can fail: break two things on
+      # purpose and require it to notice both.
+      - name: Negative test (verify.yml must report broken settings)
+        run: |
+          sudo systemctl stop fail2ban
+          sudo ufw --force disable
+          if sudo -E ~/venv/bin/ansible-playbook -i localhost, -c local verify.yml > negative.log 2>&1; then
+            echo "::error::verify.yml passed although fail2ban and UFW were broken"
+            cat negative.log
+            exit 1
+          fi
+          for check in "fail2ban service is running" "UFW is active"; do
+            if ! grep -qF "[FAIL] $check" negative.log; then
+              echo "::error::verify.yml did not report: $check"
+              cat negative.log
+              exit 1
+            fi
+          done
       - name: Show the reason of a failure
         if: failure()
         run: python3 ci/annotate.py first-run.log second-run.log verify.log
@@ -65,7 +100,7 @@ jobs:
   # firewall, fail2ban and Docker configuration per distribution.
   os-matrix:
     name: ${{ matrix.os }}
-    needs: syntax
+    needs: [syntax, lint]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -74,11 +109,11 @@ jobs:
           - {os: debian13, image: "geerlingguy/docker-debian13-ansible:latest", init: /lib/systemd/systemd}
           - {os: ubuntu2404, image: "geerlingguy/docker-ubuntu2404-ansible:latest", init: /lib/systemd/systemd}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Install Ansible
         run: |
           python3 -m venv ~/venv
-          ~/venv/bin/pip install ansible
+          ~/venv/bin/pip install ansible==14.6.0
       - name: Build the test image
         run: |
           mkdir image

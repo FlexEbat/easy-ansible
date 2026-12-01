@@ -1,8 +1,0 @@
----
-- name: Install Lynis
-  ansible.builtin.apt:
-    name: lynis
-    state: present
-  environment:
-    DEBIAN_FRONTEND: noninteractive
-  when: harden_lynis | bool

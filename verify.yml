@@ -198,7 +198,6 @@
               'containerd.io', 'docker-compose-plugin']
              + (['chrony'] if vs.base_time_sync | bool else [])
              + (['zram-tools'] if not (vs.is_container | bool) else [])
-             + (['lynis'] if vs.harden_lynis | bool else [])
              + (['auditd'] if vs.harden_auditd | bool and not (vs.is_container | bool) else []) }}
         missing: "{{ wanted | reject('in', verify_pkgs) | list }}"
 

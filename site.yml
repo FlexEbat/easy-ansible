@@ -126,7 +126,6 @@
             'auto_updates_enabled': auto_updates_enabled | bool,
             'auto_reboot': auto_reboot | bool,
             'base_time_sync': base_time_sync | bool,
-            'base_install_trippy': base_install_trippy | bool,
             'base_journald_max_use': base_journald_max_use,
             'is_container': is_container | bool,
             'disable_ipv6': disable_ipv6 | bool,
@@ -149,7 +148,6 @@
             'harden_cron_at': harden_cron_at | bool,
             'harden_mac': harden_mac | bool,
             'harden_auditd': harden_auditd | bool,
-            'harden_lynis': harden_lynis | bool,
             'logrotate_enabled': logrotate_enabled | bool,
             'reboot_required': reboot_required | bool
           } | to_nice_json }}
@@ -166,7 +164,7 @@
           - "Auto updates:     {{ auto_updates_enabled }} (auto reboot: {{ auto_reboot }})"
           - "IPv6 disabled:    {{ disable_ipv6 }}"
           - "Docker cleanup:   {{ docker_prune_enabled }}"
-          - "Hardening:        sysctl={{ harden_sysctl }} sudo={{ harden_sudo }} pwquality={{ harden_password_policy }} coredump={{ harden_coredumps }} modules={{ harden_kernel_modules }} banner={{ harden_banner }} cron={{ harden_cron_at }} mac={{ harden_mac }} auditd={{ harden_auditd }} lynis={{ harden_lynis }}"
+          - "Hardening:        sysctl={{ harden_sysctl }} sudo={{ harden_sudo }} pwquality={{ harden_password_policy }} coredump={{ harden_coredumps }} modules={{ harden_kernel_modules }} banner={{ harden_banner }} cron={{ harden_cron_at }} mac={{ harden_mac }} auditd={{ harden_auditd }}"
           - "Reboot required:  {{ reboot_required }}"
           - "Summary file:     /etc/ansible-setup-summary.json"
       tags: [always]

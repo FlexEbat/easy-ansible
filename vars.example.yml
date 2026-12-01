@@ -83,7 +83,6 @@ firewall_allowed_ports: []
 # harden_cron_at: true           # cron/at только root + админ
 # harden_mac: true               # AppArmor: включить и обновить
 # harden_auditd: true
-# harden_lynis: true
 # logrotate_enabled: true        # включён по умолчанию
 # docker_prune_enabled: true     # еженедельная очистка Docker (volumes не трогает)
 # docker_add_admin_to_group: false   # группа docker равна root и обходит лог sudo/auditd; тогда используйте sudo docker

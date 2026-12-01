@@ -20,7 +20,7 @@ firewall (UFW), защита SSH от перебора (fail2ban), Docker, се�
 ## Что делает
 
 1. Проверяет ОС и обновляет все пакеты (`apt dist-upgrade`).
-2. Ставит нужные программы: `sudo`, `curl`, `wget`, `git`, `mtr`, `trippy`,
+2. Ставит нужные программы: `sudo`, `curl`, `wget`, `git`, `mtr`,
    `chrony`, `zram-tools`, `fail2ban` и официальный `Docker CE`; включает автообновления.
 3. Включает firewall UFW: входящие закрыты, открыт SSH (порт `ssh_port`, по
    умолчанию `22/tcp`) и порты, которые вы укажете.
@@ -238,7 +238,7 @@ ansible-playbook -i prod.ini verify.yml -K
 | оставить IPv6 | `disable_ipv6: false` (конфиги удалятся, IPv6 вернётся после перезагрузки) |
 | выключить автообновления | `auto_updates_enabled: false` |
 | вернуть вход по паролю | `ssh_harden: false` (drop-in удаляется) |
-| не ставить `trippy`, `chrony` | `base_install_trippy: false`, `base_time_sync: false` |
+| не ставить `chrony` | `base_time_sync: false` |
 | посмотреть, что получилось | `ansible-playbook -i inventory.ini verify.yml -K` и `cat /etc/ansible-setup-summary.json` |
 
 Полный список переменных — в разделе «Переменные».
@@ -261,7 +261,9 @@ lxc exec linux-lab -- bash -lc 'cd /root/easy-ansible && ansible-playbook -i inv
 Проверка выполняется в CI (`.github/workflows/idempotency.yml`): плейбук
 запускается дважды на чистом раннере Ubuntu 24.04 и в контейнерах Debian 13 и
 Ubuntu 24.04, второй запуск не должен ничего менять, затем `verify.yml`
-сверяет результат.
+сверяет результат. Дополнительно в CI есть линтеры (`yamllint`, `ansible-lint`),
+негативный тест (специально ломаются fail2ban и UFW, `verify.yml` обязан это
+заметить) и еженедельный запуск по расписанию.
 
 ### Итоги запуска
 
@@ -345,9 +347,6 @@ ansible-playbook -i inventory.ini verify.yml -K
 | `auto_reboot` / `auto_reboot_time` | `false` / `04:00` | автоперезагрузка после обновлений |
 | `base_time_sync` | `true` | установить и включить `chrony` (не в контейнерах) |
 | `base_journald_max_use` | `500M` | `SystemMaxUse` для journald; пустая строка — не трогать |
-| `base_install_trippy` | `true` | ставить `trippy` (`false` — только `mtr`) |
-| `trippy_version` | `latest` | версия `trippy`: `latest` — всегда последний релиз upstream, либо точная версия |
-| `trippy_allow_unverified` | `true` | ставить релизы без известной SHA-256 (`false` — только проверенные) |
 | `disable_ipv6` | `true` | отключить IPv6; `false` убирает конфиги (эффект после перезагрузки) |
 | `kernel_rp_filter` | `2` | `rp_filter`: 2 loose (безопасно с VPN/Docker), 1 strict, 0 off |
 | `kernel_log_martians` | `0` | логировать martian-пакеты |
@@ -379,17 +378,6 @@ ansible-playbook site.yml -e '{"firewall_allowed_ports":[
   `force-confdef,force-confold`, чтобы не ломать существующие конфиги.
 - Настраивается `unattended-upgrades` (включается и выключается через
   `auto_updates_enabled`).
-- `trippy` (`roles/base/tasks/trippy.yml`): при каждом
-  запуске определяется последний релиз upstream (по редиректу
-  `github.com/fujiapple852/trippy/releases/latest`, без API) и ставится или
-  обновляется до него: `.deb` на x86_64, tarball на aarch64. Если последний
-  релиз определить не удалось или на архитектуре нет upstream-сборки, берётся
-  пакет из репозитория дистрибутива (если он там есть); иначе шаг пропускается.
-  Upstream не публикует контрольные суммы, поэтому SHA-256 проверяется только для
-  версий из `trippy_known_checksums`; для более новых релизов файл скачивается с
-  официальной страницы релиза по HTTPS без проверки суммы (запретить это:
-  `trippy_allow_unverified: false`). Ошибка установки не прерывает плейбук.
-  Отключается `base_install_trippy=false`; закрепить версию — `trippy_version: "0.13.0"`.
 - `chrony` (синхронизация времени; не в контейнерах) и лимит `journald`
   (`/etc/systemd/journald.conf.d/99-ansible.conf`).
 - Автоперезагрузка выключена по умолчанию (`auto_reboot: false`), она не
@@ -555,7 +543,7 @@ ansible-playbook site.yml -e ssh_harden=true -e ssh_password_auth=false \
 | `base`, `ssh`, `firewall`, `fail2ban`, `kernel`, `docker` | одноимённые роли |
 | `docker_prune` | очистка Docker |
 | `hardening` | вся дополнительная защита |
-| `sysctl`, `sudo`, `pwquality`, `coredump`, `modules`, `banner`, `cron`, `mac`, `auditd`, `lynis`, `logrotate` | отдельные пункты защиты |
+| `sysctl`, `sudo`, `pwquality`, `coredump`, `modules`, `banner`, `cron`, `mac`, `auditd`, `logrotate` | отдельные пункты защиты |
 
 ## Расширенная настройка SSH
 
@@ -613,7 +601,6 @@ ansible-playbook site.yml -e ssh_harden=true -e ssh_password_auth=false \
 - **`harden_auditd`** — пакет, служба и правила: `passwd`/`group`/`shadow`/sudoers/
   sshd_config и команды, выполненные от root вошедшим пользователем. В контейнерах
   пропускается. Правила неизменяемыми (`-e 2`) не делаются.
-- **`harden_lynis`** — ставит Lynis (`sudo lynis audit system`).
 - **`logrotate_enabled`** (включён) — пакет и таймер logrotate, ротация
   `/var/log/sudo.log` и файлов из `logrotate_extra_logs`. Docker, fail2ban, UFW,
   auditd и journald ротируют свои логи сами.
@@ -682,7 +669,7 @@ compose).
 └── roles/                     # у каждой роли свои defaults/main.yml
     ├── preflight/     # проверки до начала изменений (любая ошибка — стоп)
     ├── hardening/     # необязательная защита: sudo, pwquality, auditd, AppArmor, ...
-    ├── base/          # обновление, пакеты, автообновления, chrony, journald, trippy
+    ├── base/          # обновление, пакеты, автообновления, chrony, journald
     ├── admin_user/    # admin_user, пароль/ключи, группа sudo, sudoers
     ├── ssh/           # опциональная настройка sshd: порт, ключи, таймауты, алгоритмы (по умолчанию выключена)
     ├── firewall/      # UFW (порт SSH открывается автоматически)

@@ -156,7 +156,3 @@
   when:
     - base_time_sync | bool
     - not (is_container | bool)
-
-- name: Install trippy
-  ansible.builtin.include_tasks: trippy.yml
-  when: base_install_trippy | bool
