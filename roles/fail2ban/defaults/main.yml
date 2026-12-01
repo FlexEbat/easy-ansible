@@ -1,0 +1,20 @@
+---
+# fail2ban protects SSH only (the "sshd" jail). It reads the systemd journal,
+# so no syslog daemon is needed, and bans with the default action of the
+# distribution (nftables or iptables), next to the UFW rules.
+fail2ban_packages:
+  - fail2ban
+  # The journal backend needs the Python bindings of systemd.
+  - python3-systemd
+fail2ban_jail_file: /etc/fail2ban/jail.d/zz-ansible.local
+
+# A source address is banned for fail2ban_bantime after fail2ban_maxretry failed
+# logins within fail2ban_findtime. Times accept s, m, h, d (for example 10m).
+fail2ban_maxretry: 5
+fail2ban_findtime: 10m
+fail2ban_bantime: 1h
+
+# Addresses and networks that are never banned. Loopback is always ignored;
+# add your own management IPs or networks (for example your home network) so a
+# typo in a password cannot lock you out.
+fail2ban_ignore_ips: []

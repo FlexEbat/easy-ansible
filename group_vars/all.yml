@@ -4,12 +4,9 @@
 # inventory or with -e.
 
 # ---------------------------------------------------------------------------
-# Operating system helpers (Debian/Ubuntu and RHEL family)
+# Operating system helpers (Debian and Ubuntu only)
 # ---------------------------------------------------------------------------
-is_debian: "{{ ansible_facts['os_family'] == 'Debian' }}"
-is_rhel: "{{ ansible_facts['os_family'] == 'RedHat' }}"
-sudo_group: "{{ 'wheel' if ansible_facts['os_family'] == 'RedHat' else 'sudo' }}"
-firewall_backend: "{{ 'firewalld' if ansible_facts['os_family'] == 'RedHat' else 'ufw' }}"
+sudo_group: sudo
 
 # True only when the play runs INSIDE a container (guest). A bare host that
 # merely runs Docker can be reported as virtualization_type=docker with role
@@ -27,7 +24,6 @@ is_container: >-
 # and remote runs; the control node's $USER is not used. Override with:
 #   ansible-playbook site.yml -e admin_user=alice
 admin_user: "{{ ansible_user | default(ansible_user_id | default('root'), true) }}"
-# "sudo" on Debian/Ubuntu, "wheel" on the RHEL family.
 admin_user_groups:
   - "{{ sudo_group }}"
 # A newly created user has a locked password and no SSH key, so it cannot log

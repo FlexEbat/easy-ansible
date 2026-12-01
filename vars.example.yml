@@ -1,20 +1,23 @@
 ---
-# Справочник по настройкам. Обычно vars.local.yml создаёт сам ./run.sh
-# (вопросы по-русски), этот файл нужен, чтобы посмотреть все варианты или
-# заполнить настройки вручную:
+# Справочник по настройкам. Скопируйте файл и заполните то, что нужно:
 #   cp vars.example.yml vars.local.yml
-# Запуск:  sudo ./run.sh        (он сам подхватит vars.local.yml)
+# Запуск:
+#   ansible-playbook -i inventory.ini site.yml -K -e @vars.local.yml
 # vars.local.yml в .gitignore, в репозиторий он не попадёт.
 # Раскомментируйте только то, что нужно; остальное остаётся по умолчанию.
 
 # ---------------------------------------------------------------------------
 # Общее
 # ---------------------------------------------------------------------------
-# Адреса, которые CrowdSec никогда не заблокирует (ваш домашний/офисный IP, VPN).
-crowdsec_whitelist_ips: []
-# Подсети, которые CrowdSec не банит (например, домашняя сеть).
-crowdsec_whitelist_cidrs: []
+# Адреса и подсети, которые fail2ban никогда не заблокирует (ваш домашний/офисный
+# IP, VPN, домашняя сеть). Loopback игнорируется всегда.
+fail2ban_ignore_ips: []
+#  - 203.0.113.10
 #  - 192.168.1.0/24
+# Бан после fail2ban_maxretry неудачных входов за fail2ban_findtime, на fail2ban_bantime.
+# fail2ban_maxretry: 5
+# fail2ban_findtime: 10m
+# fail2ban_bantime: 1h
 
 # Дополнительные порты. "from" ограничивает источник, "proto" — tcp (по умолчанию) или udp.
 firewall_allowed_ports: []
@@ -22,7 +25,8 @@ firewall_allowed_ports: []
 #  - {port: 443}
 #  - {port: 445, proto: tcp, from: 192.168.1.0/24}
 
-# Опубликованные порты Docker по умолчанию только на localhost (Docker обходит UFW).
+# Опубликованные порты Docker по умолчанию только на localhost (Docker обходит UFW,
+# fail2ban их не защищает).
 # docker_default_bind_ip: 127.0.0.1
 
 # ---------------------------------------------------------------------------
@@ -42,7 +46,7 @@ firewall_allowed_ports: []
 # Пользователь входит только по ключу, пароля у него нет, поэтому sudo без пароля:
 # admin_user_sudo_nopasswd: true
 
-# Автоперезагрузка после обновлений ядра (Debian/Ubuntu: в указанное время).
+# Автоперезагрузка после обновлений ядра (в указанное время).
 # auto_reboot: true
 # auto_reboot_time: "04:00"
 
@@ -77,10 +81,9 @@ firewall_allowed_ports: []
 # harden_kernel_modules: true    # чёрный список dccp, sctp, rds, tipc, cramfs, ...
 # harden_banner: true            # баннер при входе + /etc/motd
 # harden_cron_at: true           # cron/at только root + админ
-# harden_mac: true               # AppArmor / SELinux: включить и обновить
+# harden_mac: true               # AppArmor: включить и обновить
 # harden_auditd: true
 # harden_lynis: true
 # logrotate_enabled: true        # включён по умолчанию
 # docker_prune_enabled: true     # еженедельная очистка Docker (volumes не трогает)
-# crowdsec_docker_protection: true   # включён по умолчанию: CrowdSec фильтрует и порты Docker
 # docker_add_admin_to_group: false   # группа docker равна root и обходит лог sudo/auditd; тогда используйте sudo docker

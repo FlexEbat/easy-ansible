@@ -44,8 +44,8 @@
         group: root
         mode: "0755"
 
-    # Debian ships this Include by default; older RHEL releases may not. It is
-    # added once, at the top, so the drop-in is always read.
+    # Debian and Ubuntu ship this Include by default; it is added only if it is
+    # missing, at the top, so the drop-in is always read.
     - name: Ensure sshd_config includes the drop-in directory
       ansible.builtin.lineinfile:
         path: /etc/ssh/sshd_config
@@ -94,7 +94,7 @@
           PubkeyAuthentication yes
           PasswordAuthentication {{ 'yes' if ssh_password_auth | bool else 'no' }}
           {% if not (ssh_password_auth | bool) %}
-          {{ ssh_kbd_interactive_option }} no
+          KbdInteractiveAuthentication no
           {% endif %}
           MaxAuthTries {{ ssh_max_auth_tries }}
           X11Forwarding {{ 'yes' if ssh_x11_forwarding | bool else 'no' }}
@@ -171,15 +171,3 @@
   when: ssh_port | int == 22
   register: ssh_socket_dropin_removed
   notify: Apply the ssh socket port
-
-# SELinux: sshd may only bind ports labelled ssh_port_t.
-- name: Label the SSH port for SELinux
-  community.general.seport:
-    ports: "{{ ssh_port }}"
-    proto: tcp
-    setype: ssh_port_t
-    state: present
-  when:
-    - is_rhel | bool
-    - ssh_port | int != 22
-    - ansible_facts['selinux']['status'] | default('disabled') == 'enabled'

@@ -14,18 +14,5 @@
     proto: tcp
     delete: true
   when:
-    - is_debian | bool
-    - ssh_port | int != 22
-    - firewall_close_old_ssh_port | bool
-
-- name: Remove the old SSH service rule (firewalld)
-  ansible.posix.firewalld:
-    service: ssh
-    zone: "{{ firewalld_zone }}"
-    permanent: true
-    immediate: true
-    state: disabled
-  when:
-    - is_rhel | bool
     - ssh_port | int != 22
     - firewall_close_old_ssh_port | bool

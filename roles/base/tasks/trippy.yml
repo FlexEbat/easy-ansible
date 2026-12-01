@@ -1,7 +1,7 @@
 ---
 # Installs the newest trippy release and upgrades an older one. The latest tag
 # is read from the redirect of <releases>/latest (no API, so no rate limits).
-#   deb / rpm   upstream package (x86_64)
+#   deb         upstream package (x86_64)
 #   tarball     upstream binary (aarch64)
 #   distro      distribution package (fallback when upstream cannot be used)
 #   none        already up to date / nothing to do
@@ -47,8 +47,7 @@
     trippy_method: >-
       {{ 'none' if trippy_check.rc == 0 and (trippy_target == '' or trippy_installed_version == ''
                                               or trippy_installed_version is version(trippy_target, '>='))
-         else 'deb' if trippy_target != '' and is_debian | bool and ansible_facts['architecture'] == 'x86_64'
-         else 'rpm' if trippy_target != '' and is_rhel | bool and ansible_facts['architecture'] == 'x86_64'
+         else 'deb' if trippy_target != '' and ansible_facts['architecture'] == 'x86_64'
          else 'tarball' if trippy_target != '' and ansible_facts['architecture'] in ['aarch64', 'arm64']
          else 'none' if trippy_check.rc == 0
          else 'distro' }}
@@ -60,20 +59,7 @@
   changed_when: false
   failed_when: false
   check_mode: false
-  when:
-    - trippy_method == 'distro'
-    - is_debian | bool
-
-- name: Check whether the dnf repositories provide trippy
-  ansible.builtin.command:
-    cmd: dnf -q list --available trippy
-  register: trippy_dnf_available
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  when:
-    - trippy_method == 'distro'
-    - is_rhel | bool
+  when: trippy_method == 'distro'
 
 - name: Look up the SHA-256 of the selected upstream file
   ansible.builtin.set_fact:
@@ -81,13 +67,13 @@
       {{ (trippy_known_checksums[trippy_target] | default({}))
            [('tarball_' ~ trippy_arch) if trippy_method == 'tarball' else trippy_method]
          | default('') }}
-  when: trippy_method in ['deb', 'rpm', 'tarball']
+  when: trippy_method in ['deb', 'tarball']
 
 - name: Skip an unverifiable upstream download
   ansible.builtin.set_fact:
     trippy_method: none
   when:
-    - trippy_method in ['deb', 'rpm', 'tarball']
+    - trippy_method in ['deb', 'tarball']
     - trippy_checksum == ''
     - not (trippy_allow_unverified | bool)
 
@@ -97,7 +83,7 @@
       trippy {{ trippy_target }} has no checksum in trippy_known_checksums; it is
       downloaded from the official GitHub release over HTTPS without a SHA-256 check.
   when:
-    - trippy_method in ['deb', 'rpm', 'tarball']
+    - trippy_method in ['deb', 'tarball']
     - trippy_checksum == ''
 
 - name: Report that trippy cannot be installed
@@ -109,7 +95,6 @@
   when:
     - trippy_method == 'distro'
     - (trippy_apt_available.rc | default(1)) != 0
-    - (trippy_dnf_available.rc | default(1)) != 0
 
 - name: Install trippy from the distribution repository
   ansible.builtin.apt:
@@ -119,17 +104,7 @@
     DEBIAN_FRONTEND: noninteractive
   when:
     - trippy_method == 'distro'
-    - is_debian | bool
     - (trippy_apt_available.rc | default(1)) == 0
-
-- name: Install trippy from the distribution repository (dnf)
-  ansible.builtin.dnf:
-    name: trippy
-    state: present
-  when:
-    - trippy_method == 'distro'
-    - is_rhel | bool
-    - (trippy_dnf_available.rc | default(1)) == 0
 
 - name: Install the upstream trippy .deb
   when: trippy_method == 'deb'
@@ -151,28 +126,6 @@
     - name: Report a failed trippy .deb install
       ansible.builtin.debug:
         msg: "Could not install the upstream trippy {{ trippy_target }} .deb; leaving trippy as it is."
-
-# The upstream RPM is not signed, so dnf's package signature check cannot be
-# used. Integrity is enforced by the SHA-256 checksum where one is known.
-- name: Install the upstream trippy RPM
-  when: trippy_method == 'rpm'
-  block:
-    - name: Download the upstream trippy RPM
-      ansible.builtin.get_url:
-        url: "{{ trippy_release_base_url }}/download/{{ trippy_tag }}/trippy-{{ trippy_target }}-x86_64.rpm"
-        dest: "/tmp/trippy-{{ trippy_target }}-x86_64.rpm"
-        checksum: "{{ trippy_checksum }}"
-        mode: "0644"
-
-    - name: Install the upstream trippy RPM
-      ansible.builtin.dnf:
-        name: "/tmp/trippy-{{ trippy_target }}-x86_64.rpm"
-        state: present
-        disable_gpg_check: true
-  rescue:
-    - name: Report a failed trippy RPM install
-      ansible.builtin.debug:
-        msg: "Could not install the upstream trippy {{ trippy_target }} RPM; leaving trippy as it is."
 
 - name: Install the upstream trippy tarball build
   when: trippy_method == 'tarball'

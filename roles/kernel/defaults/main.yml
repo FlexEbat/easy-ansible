@@ -58,6 +58,3 @@ kernel_hardening_sysctl:
 zram_algorithm: zstd
 zram_percent: 25
 zram_priority: 100
-# RHEL family only: zram-generator configuration.
-zram_generator_config: /etc/systemd/zram-generator.conf
-zram_generator_service: systemd-zram-setup@zram0.service

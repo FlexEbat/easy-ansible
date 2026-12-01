@@ -5,8 +5,8 @@
     - not (is_container | bool)
   block:
     - name: Install the audit daemon
-      ansible.builtin.package:
-        name: "{{ 'auditd' if is_debian | bool else 'audit' }}"
+      ansible.builtin.apt:
+        name: auditd
         state: present
       environment:
         DEBIAN_FRONTEND: noninteractive

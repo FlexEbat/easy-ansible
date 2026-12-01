@@ -57,7 +57,7 @@ def main(first, second, verify):
     for task, text in results(read(second), ["fatal", "failed"]):
         out.append(("second run", task + " :: " + text))
     for line in read(verify):
-        if re.search(r"FAIL|✗", line):
+        if "[FAIL]" in line:
             out.append(("verify", line))
     for task, text in results(read(second), ["changed"]):
         out.append(("second run changed", task + " :: " + text))

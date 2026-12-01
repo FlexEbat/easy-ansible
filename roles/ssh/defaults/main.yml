@@ -6,7 +6,7 @@
 # cloud-init's).
 #
 # SSH port. Anything other than 22 is opened in the firewall automatically
-# (UFW / firewalld, plus the SELinux port label on the RHEL family). The old
+# (UFW). The old
 # port-22 rule stays until firewall_close_old_ssh_port=true.
 ssh_port: 22
 ssh_harden: false
@@ -19,13 +19,7 @@ ssh_permit_root_login: prohibit-password
 ssh_max_auth_tries: 4
 ssh_x11_forwarding: false
 ssh_dropin_file: /etc/ssh/sshd_config.d/00-ansible-hardening.conf
-ssh_service: "{{ 'ssh' if ansible_facts['os_family'] == 'Debian' else 'sshd' }}"
-# OpenSSH 8.7 renamed ChallengeResponseAuthentication to
-# KbdInteractiveAuthentication.
-ssh_kbd_interactive_option: >-
-  {{ 'KbdInteractiveAuthentication'
-     if ansible_facts['os_family'] == 'Debian' or ansible_facts['distribution_major_version'] | int >= 9
-     else 'ChallengeResponseAuthentication' }}
+ssh_service: ssh
 
 # Extra sshd settings, written only together with ssh_harden_extra=true.
 # TCP forwarding stays allowed so that SSH tunnels / proxies (-L, -D,

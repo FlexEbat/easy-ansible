@@ -15,14 +15,11 @@
              and ansible_facts['distribution_major_version'] | int >= 13)
             or (ansible_facts['distribution'] == 'Ubuntu'
                 and ansible_facts['distribution_version'] is version('24.04', '>='))
-            or (ansible_facts['os_family'] == 'RedHat'
-                and ansible_facts['distribution_major_version'] | int >= 9)
         fail_msg: >-
           Unsupported operating system: {{ ansible_facts['distribution'] }}
           {{ ansible_facts['distribution_version'] }} (family
-          {{ ansible_facts['os_family'] }}). Supported: Debian 13+,
-          Ubuntu 24.04+, RHEL 9+ (RedHat, CentOS, Rocky, AlmaLinux,
-          Oracle Linux).
+          {{ ansible_facts['os_family'] }}). Supported: Debian 13+ and
+          Ubuntu 24.04+.
         success_msg: >-
           Supported operating system: {{ ansible_facts['distribution'] }}
           {{ ansible_facts['distribution_version'] }}.
@@ -47,7 +44,7 @@
           an optional "proto" of tcp or udp; got {{ item | to_json }}.
       loop: "{{ firewall_allowed_ports }}"
 
-    # "80/tcp", "443/udp", ...: used by the summary and by verify.sh.
+    # "80/tcp", "443/udp", ...: used by the summary and by verify.yml.
       tags: [always]
 
     - name: Normalise the extra firewall ports
@@ -63,7 +60,7 @@
         reboot_required: false
 
     # Checks everything that could lock you out or fail half-way, before any
-    # change is made. ./run.sh --preflight stops right after it.
+    # change is made. -e preflight_only=true stops right after it.
       tags: [always]
 
     - name: Run the pre-flight checks
@@ -80,9 +77,8 @@
     - {role: ssh, tags: [ssh]}
     - {role: firewall, tags: [firewall]}
     - {role: kernel, tags: [kernel]}
+    - {role: fail2ban, tags: [fail2ban]}
     - {role: docker, tags: [docker]}
-    # After docker: the bouncer also filters Docker's published ports.
-    - {role: crowdsec, tags: [crowdsec]}
 
   post_tasks:
     # Make sure any queued handlers (for example the Docker restart) happen
@@ -121,11 +117,12 @@
             'ssh_modern_crypto': ssh_modern_crypto | bool,
             'ssh_password_auth': ssh_password_auth | bool,
             'ssh_permit_root_login': ssh_permit_root_login,
-            'firewall_backend': firewall_backend,
             'firewall_allowed_ports': firewall_allowed_specs,
             'firewall_ssh_rate_limit': firewall_ssh_rate_limit | bool,
-            'crowdsec_bouncer_mode': crowdsec_bouncer_mode,
-            'crowdsec_bouncer_config': crowdsec_bouncer_config,
+            'fail2ban_maxretry': fail2ban_maxretry | int,
+            'fail2ban_findtime': fail2ban_findtime,
+            'fail2ban_bantime': fail2ban_bantime,
+            'fail2ban_ignore_ips': fail2ban_ignore_ips,
             'auto_updates_enabled': auto_updates_enabled | bool,
             'auto_reboot': auto_reboot | bool,
             'base_time_sync': base_time_sync | bool,
@@ -139,8 +136,6 @@
             'docker_add_admin_to_group': docker_add_admin_to_group | bool,
             'docker_default_bind_ip': docker_default_bind_ip,
             'docker_prune_enabled': docker_prune_enabled | bool,
-            'crowdsec_docker_protection': crowdsec_docker_protection | bool,
-            'crowdsec_docker_active': crowdsec_docker_active | default(false) | bool,
             'harden_sysctl': harden_sysctl | bool,
             'harden_sysctl_keys': harden_sysctl_values.keys() | list,
             'harden_sudo': harden_sudo | bool,
@@ -166,11 +161,11 @@
           - "OS:               {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
           - "Admin user:       {{ admin_user }} (sudo group: {{ sudo_group }}, NOPASSWD: {{ admin_user_sudo_nopasswd }})"
           - "SSH:              port {{ ssh_port }}, hardening {{ ssh_harden }} (password login: {{ ssh_password_auth }})"
-          - "Firewall:         {{ firewall_backend }}"
+          - "Firewall:         ufw, fail2ban on ssh (maxretry {{ fail2ban_maxretry }}, bantime {{ fail2ban_bantime }})"
           - "Extra open ports: {{ firewall_allowed_specs | join(', ') if firewall_allowed_specs | length > 0 else 'none' }}"
           - "Auto updates:     {{ auto_updates_enabled }} (auto reboot: {{ auto_reboot }})"
           - "IPv6 disabled:    {{ disable_ipv6 }}"
-          - "Docker cleanup:   {{ docker_prune_enabled }} (CrowdSec covers Docker: {{ crowdsec_docker_active | default(false) }})"
+          - "Docker cleanup:   {{ docker_prune_enabled }}"
           - "Hardening:        sysctl={{ harden_sysctl }} sudo={{ harden_sudo }} pwquality={{ harden_password_policy }} coredump={{ harden_coredumps }} modules={{ harden_kernel_modules }} banner={{ harden_banner }} cron={{ harden_cron_at }} mac={{ harden_mac }} auditd={{ harden_auditd }} lynis={{ harden_lynis }}"
           - "Reboot required:  {{ reboot_required }}"
           - "Summary file:     /etc/ansible-setup-summary.json"

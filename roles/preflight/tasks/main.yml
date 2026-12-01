@@ -63,7 +63,7 @@
     fail_msg: >-
       {{ admin_user }} does not exist and neither admin_user_authorized_keys nor
       admin_user_password_hash is set: the account would be locked. Set one of
-      them (the wizard does this) or preflight_allow_locked_admin=true.
+      them or preflight_allow_locked_admin=true.
     quiet: true
   when:
     - admin_user != 'root'
@@ -144,8 +144,7 @@
 - name: Preflight | Check that the Docker repository can be reached
   ansible.builtin.uri:
     url: >-
-      https://download.docker.com/linux/{{ 'ubuntu' if ansible_facts['distribution'] == 'Ubuntu'
-      else ('debian' if ansible_facts['os_family'] == 'Debian' else 'centos') }}/gpg
+      https://download.docker.com/linux/{{ docker_repo_distro }}/gpg
     method: HEAD
     status_code: 200
     timeout: 15

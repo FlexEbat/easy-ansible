@@ -1,6 +1,6 @@
 ---
 # Optional system hardening. EVERYTHING here is OFF by default; switch on only
-# what you want (the wizard asks one by one). Setting a flag back to false and
+# what you want. Setting a flag back to false and
 # running the playbook again removes what it created (see "Откат" in the README).
 # Each block has its own tag: ansible-playbook site.yml --tags sudo,auditd
 
@@ -97,15 +97,10 @@ harden_cron_at: false
 harden_cron_allow_users: []
 
 # ---------------------------------------------------------------------------
-# Mandatory access control (tag: mac). Debian/Ubuntu: AppArmor installed,
-# updated, enabled in the kernel command line and the service running.
-# RHEL family: SELinux packages updated and the mode set to
-# harden_selinux_mode. A host with SELinux disabled is first set to
-# permissive and relabelled on the next boot; run the playbook again after
-# that reboot to reach enforcing.
+# Mandatory access control (tag: mac): AppArmor installed, updated, enabled in
+# the kernel command line and the service running.
 # ---------------------------------------------------------------------------
 harden_mac: false
-harden_selinux_mode: enforcing
 harden_apparmor_grub_dropin: /etc/default/grub.d/99-ansible-apparmor.cfg
 
 # ---------------------------------------------------------------------------
@@ -113,14 +108,13 @@ harden_apparmor_grub_dropin: /etc/default/grub.d/99-ansible-apparmor.cfg
 # ---------------------------------------------------------------------------
 harden_auditd: false
 harden_auditd_rules_file: /etc/audit/rules.d/99-ansible.rules
-# Lynis audits the system: sudo lynis audit system. Debian/Ubuntu only (on the
-# RHEL family it needs EPEL, which this playbook does not add).
+# Lynis audits the system: sudo lynis audit system.
 harden_lynis: false
 
 # ---------------------------------------------------------------------------
 # logrotate (tag: logrotate). Installs logrotate with its timer and rotates the
 # logs this playbook creates (the sudo log) plus logrotate_extra_logs.
-# Docker, CrowdSec, UFW, auditd and the journal rotate themselves.
+# Docker, fail2ban, UFW, auditd and the journal rotate themselves.
 # ---------------------------------------------------------------------------
 logrotate_enabled: true
 logrotate_file: /etc/logrotate.d/ansible-managed

@@ -1,0 +1,48 @@
+---
+- name: Install fail2ban
+  ansible.builtin.apt:
+    name: "{{ fail2ban_packages }}"
+    state: present
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+
+# A .local file in jail.d is read after every .conf file, so it also wins over
+# the defaults that Debian and Ubuntu ship in jail.d/defaults-debian.conf.
+- name: Configure the sshd jail
+  ansible.builtin.copy:
+    dest: "{{ fail2ban_jail_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible
+      [DEFAULT]
+      ignoreip = 127.0.0.1/8 ::1{% for ip in fail2ban_ignore_ips %} {{ ip }}{% endfor %}
+
+      bantime = {{ fail2ban_bantime }}
+      findtime = {{ fail2ban_findtime }}
+      maxretry = {{ fail2ban_maxretry }}
+
+      [sshd]
+      enabled = true
+      port = {{ ssh_port }}
+      backend = systemd
+  notify: Reload fail2ban
+
+- name: Ensure fail2ban is enabled and running
+  ansible.builtin.systemd_service:
+    name: fail2ban
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# The sshd jail is only useful when it is really running: wait for it.
+- name: Check that the sshd jail is active
+  ansible.builtin.command:
+    cmd: fail2ban-client status sshd
+  register: fail2ban_sshd_status
+  changed_when: false
+  check_mode: false
+  retries: 10
+  delay: 2
+  until: fail2ban_sshd_status.rc == 0

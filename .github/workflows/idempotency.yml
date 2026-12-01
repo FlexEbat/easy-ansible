@@ -54,15 +54,15 @@ jobs:
       - name: Verify
         run: |
           set -o pipefail
-          sudo ./verify.sh 2>&1 | tee verify.log
+          sudo -E ~/venv/bin/ansible-playbook -i localhost, -c local verify.yml 2>&1 | tee verify.log
       - name: Show the reason of a failure
         if: failure()
         run: python3 ci/annotate.py first-run.log second-run.log verify.log
 
   # The same two-run check on every supported OS, in systemd containers.
-  # Inside a container the host-kernel parts (auditd, AppArmor/SELinux, sysctl,
-  # zram, GRUB) are skipped automatically, so this covers packages, users,
-  # SSH, firewall, CrowdSec and Docker configuration per distribution.
+  # Inside a container the host-kernel parts (auditd, AppArmor, sysctl, zram,
+  # GRUB) are skipped automatically, so this covers packages, users, SSH,
+  # firewall, fail2ban and Docker configuration per distribution.
   os-matrix:
     name: ${{ matrix.os }}
     needs: syntax
@@ -73,10 +73,6 @@ jobs:
         include:
           - {os: debian13, image: "geerlingguy/docker-debian13-ansible:latest", init: /lib/systemd/systemd}
           - {os: ubuntu2404, image: "geerlingguy/docker-ubuntu2404-ansible:latest", init: /lib/systemd/systemd}
-          - {os: rocky9, image: "rockylinux/rockylinux:9", init: /usr/sbin/init}
-          - {os: rocky10, image: "rockylinux/rockylinux:10", init: /usr/sbin/init}
-          - {os: alma9, image: "almalinux:9", init: /usr/sbin/init}
-          - {os: alma10, image: "almalinux:10", init: /usr/sbin/init}
     steps:
       - uses: actions/checkout@v5
       - name: Install Ansible
@@ -86,15 +82,7 @@ jobs:
       - name: Build the test image
         run: |
           mkdir image
-          case "${{ matrix.os }}" in
-            debian13|ubuntu2404)
-              echo "FROM ${{ matrix.image }}" > image/Dockerfile ;;
-            *)
-              # Rocky/Alma base images have no systemd; add what a real host has.
-              printf '%s\n' "FROM ${{ matrix.image }}" \
-                "RUN dnf install -y systemd python3 iproute procps-ng sudo && dnf clean all" \
-                'CMD ["/usr/sbin/init"]' > image/Dockerfile ;;
-          esac
+          echo "FROM ${{ matrix.image }}" > image/Dockerfile
           docker build -t target-image image
       - name: Start the container
         run: |
@@ -119,8 +107,8 @@ jobs:
       - name: Verify
         run: |
           set -o pipefail
-          docker cp verify.sh target:/root/verify.sh
-          docker exec target bash /root/verify.sh 2>&1 | tee verify.log
+          ~/venv/bin/ansible-playbook -i target, -c community.docker.docker verify.yml \
+            -e admin_user=root -e ansible_become=false 2>&1 | tee verify.log
       - name: Show the reason of a failure
         if: failure()
         run: python3 ci/annotate.py first-run.log second-run.log verify.log

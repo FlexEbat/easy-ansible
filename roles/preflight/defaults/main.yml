@@ -7,5 +7,5 @@ preflight_min_memory_mb: 400
 preflight_check_network: true
 # Allow creating an admin user that nobody can log in as (no key, no password).
 preflight_allow_locked_admin: false
-# true = run only the checks and stop (./run.sh --preflight).
+# true = run only the checks and stop (-e preflight_only=true).
 preflight_only: false

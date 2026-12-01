@@ -1,11 +1,10 @@
 ---
 # ---------------------------------------------------------------------------
-# Debian / Ubuntu: AppArmor
+# AppArmor
 # ---------------------------------------------------------------------------
 - name: Set up AppArmor
   when:
     - harden_mac | bool
-    - is_debian | bool
     - not (is_container | bool)
   block:
     - name: Install and update the AppArmor packages
@@ -95,7 +94,6 @@
   register: harden_apparmor_grub_removed
   when:
     - not (harden_mac | bool)
-    - is_debian | bool
 
 - name: Regenerate the GRUB configuration after removing the drop-in
   ansible.builtin.command:
@@ -103,56 +101,4 @@
   changed_when: true
   failed_when: false
   when:
-    - is_debian | bool
     - harden_apparmor_grub_removed is changed
-
-# ---------------------------------------------------------------------------
-# RHEL family: SELinux
-# ---------------------------------------------------------------------------
-- name: Set up SELinux
-  when:
-    - harden_mac | bool
-    - is_rhel | bool
-    - not (is_container | bool)
-  block:
-    - name: Install and update the SELinux packages
-      ansible.builtin.dnf:
-        name:
-          - selinux-policy-targeted
-          - policycoreutils
-          - policycoreutils-python-utils
-          - python3-libselinux
-          - container-selinux
-        state: latest  # noqa: package-latest
-
-    - name: Read the SELinux state
-      ansible.builtin.setup:
-        gather_subset: [selinux]
-
-    - name: Switch a disabled SELinux to permissive first
-      ansible.posix.selinux:
-        policy: targeted
-        state: permissive
-      when: ansible_facts['selinux']['status'] | default('disabled') == 'disabled'
-
-    - name: Ask for a full relabel on the next boot
-      ansible.builtin.file:
-        path: /.autorelabel
-        state: touch
-        owner: root
-        group: root
-        mode: "0600"
-        access_time: preserve
-        modification_time: preserve
-      when: ansible_facts['selinux']['status'] | default('disabled') == 'disabled'
-
-    - name: Tell that SELinux needs a reboot and a second run
-      ansible.builtin.set_fact:
-        reboot_required: true
-      when: ansible_facts['selinux']['status'] | default('disabled') == 'disabled'
-
-    - name: Put SELinux into the requested mode
-      ansible.posix.selinux:
-        policy: targeted
-        state: "{{ harden_selinux_mode }}"
-      when: ansible_facts['selinux']['status'] | default('disabled') != 'disabled'

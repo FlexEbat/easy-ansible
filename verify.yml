@@ -1,0 +1,378 @@
+---
+# Read-only check of the result of site.yml. It compares the system with
+# /etc/ansible-setup-summary.json, which site.yml writes, so the expected
+# values always follow the variables the playbook was run with.
+#
+#   ansible-playbook -i inventory.ini verify.yml -K
+#
+# Every check prints [PASS] or [FAIL]; the play fails if any check failed.
+- name: Verify the setup made by site.yml
+  hosts: all
+  become: true
+  gather_facts: true
+
+  tasks:
+    # -----------------------------------------------------------------------
+    # Collect
+    # -----------------------------------------------------------------------
+    - name: Read the setup summary
+      ansible.builtin.slurp:
+        src: /etc/ansible-setup-summary.json
+      register: verify_summary_raw
+
+    - name: Parse the setup summary
+      ansible.builtin.set_fact:
+        vs: "{{ verify_summary_raw.content | b64decode | from_json }}"
+        verify_checks: []
+
+    - name: Gather package and service facts
+      ansible.builtin.package_facts:
+        manager: apt
+
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: List the files that are looked at
+      ansible.builtin.set_fact:
+        verify_paths:
+          - /etc/sysctl.d/99-bbr.conf
+          - /etc/sysctl.d/99-hardening.conf
+          - /etc/sysctl.d/99-disable-ipv6.conf
+          - /etc/default/zramswap
+          - /etc/docker/daemon.json
+          - /etc/systemd/journald.conf.d/99-ansible.conf
+          - /etc/fail2ban/jail.d/zz-ansible.local
+          - "/etc/sudoers.d/90-{{ vs.admin_user }}"
+          - /etc/sysctl.d/99-ansible-hardening-extra.conf
+          - /etc/security/pwquality.conf.d/99-ansible.conf
+          - /etc/security/limits.d/99-ansible-nocore.conf
+          - /etc/systemd/coredump.conf.d/99-ansible.conf
+          - /etc/modprobe.d/99-ansible-blacklist.conf
+          - /etc/cron.allow
+          - /etc/audit/rules.d/99-ansible.rules
+          - "{{ vs.harden_sudo_file }}"
+          - "{{ vs.harden_banner_file }}"
+
+    - name: Look at the files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ verify_paths }}"
+      register: verify_stat
+
+    - name: Remember which files exist
+      ansible.builtin.set_fact:
+        ex: "{{ dict(verify_paths | zip(verify_stat.results | map(attribute='stat.exists') | list)) }}"
+
+    # sshd -T refuses to run without its privilege separation directory, which
+    # only exists once sshd has been started (socket-activated sshd may not
+    # have been).
+    - name: Ensure the sshd privilege separation directory exists
+      ansible.builtin.file:
+        path: /run/sshd
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Read the effective sshd configuration
+      ansible.builtin.command:
+        cmd: /usr/sbin/sshd -T
+      register: verify_sshd
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Read the firewall state
+      ansible.builtin.command:
+        cmd: ufw status verbose
+      register: verify_ufw
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Read the fail2ban sshd jail
+      ansible.builtin.command:
+        cmd: fail2ban-client status sshd
+      register: verify_f2b
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Read the listening TCP sockets
+      ansible.builtin.command:
+        cmd: ss -H -tln
+      register: verify_ss
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Read the automatic update setting
+      ansible.builtin.command:
+        cmd: apt-config dump APT::Periodic::Unattended-Upgrade
+      register: verify_apt
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Read the running kernel settings
+      ansible.builtin.command:
+        argv: [sysctl, -n, net.ipv4.tcp_congestion_control, net.ipv6.conf.all.disable_ipv6]
+      register: verify_sysctl
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: not (vs.is_container | bool)
+
+    - name: Read the groups of the admin user
+      ansible.builtin.command:
+        argv: [id, -nG, "{{ vs.admin_user }}"]
+      register: verify_groups
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Ask the Docker daemon
+      ansible.builtin.command:
+        cmd: docker info
+      register: verify_docker
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Work out the externally reachable TCP ports
+      ansible.builtin.set_fact:
+        verify_open_ports: >-
+          {%- set out = [] -%}
+          {%- for line in verify_ss.stdout_lines -%}
+          {%- set local = line.split()[3] -%}
+          {%- set addr = local.rsplit(':', 1)[0] -%}
+          {%- if not (addr.startswith('127.') or addr in ['[::1]', '::1']) -%}
+          {%- set _ = out.append(local.rsplit(':', 1)[1]) -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ out | unique | list }}
+        verify_allowed_ports: >-
+          {{ ['22', vs.ssh_port | string]
+             + (vs.firewall_allowed_ports | map('regex_replace', '/.*$', '') | list) }}
+        verify_ufw_missing: >-
+          {%- set out = [] -%}
+          {%- for spec in vs.firewall_allowed_ports -%}
+          {%- if (verify_ufw.stdout | default('')) is not search('(?m)^' ~ spec ~ ' +ALLOW') -%}
+          {%- set _ = out.append(spec) -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ out }}
+        verify_sshd_words: "{{ verify_sshd.stdout_lines | default([]) }}"
+        verify_ufw_text: "{{ verify_ufw.stdout | default('') }}"
+        verify_pkgs: "{{ ansible_facts.packages }}"
+        verify_svc: "{{ ansible_facts.services }}"
+
+    # -----------------------------------------------------------------------
+    # Checks
+    # -----------------------------------------------------------------------
+    - name: Check the system and the packages
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks + [
+            {'name': 'Debian 13+ or Ubuntu 24.04+',
+             'ok': (ansible_facts['distribution'] == 'Debian' and ansible_facts['distribution_major_version'] | int >= 13)
+                   or (ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_version'] is version('24.04', '>='))},
+            {'name': 'required packages are installed (missing: ' ~ (missing | join(', ') or 'none') ~ ')',
+             'ok': missing | length == 0}
+          ] }}
+      vars:
+        wanted: >-
+          {{ ['sudo', 'wget', 'git', 'curl', 'ca-certificates', 'openssh-server', 'ufw',
+              'mtr', 'unattended-upgrades', 'fail2ban', 'docker-ce', 'docker-ce-cli',
+              'containerd.io', 'docker-compose-plugin']
+             + (['chrony'] if vs.base_time_sync | bool else [])
+             + (['zram-tools'] if not (vs.is_container | bool) else [])
+             + (['lynis'] if vs.harden_lynis | bool else [])
+             + (['auditd'] if vs.harden_auditd | bool and not (vs.is_container | bool) else []) }}
+        missing: "{{ wanted | reject('in', verify_pkgs) | list }}"
+
+    - name: Check SSH
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks + [
+            {'name': 'sshd effective config uses port ' ~ vs.ssh_port,
+             'ok': ('port ' ~ vs.ssh_port) in verify_sshd_words},
+            {'name': 'sshd does not also listen on 22 when the port is changed',
+             'ok': vs.ssh_port | int == 22 or 'port 22' not in verify_sshd_words},
+          ] }}
+
+    - name: Check that sshd listens
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks + [
+            {'name': 'sshd is listening on port ' ~ vs.ssh_port,
+             'ok': (vs.ssh_port | string) in verify_open_ports}
+          ] }}
+      when: not (vs.is_container | bool)
+
+    - name: Check the SSH hardening
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks + [
+            {'name': 'SSH PasswordAuthentication is ' ~ ('yes' if vs.ssh_password_auth | bool else 'no') ~ ' as configured',
+             'ok': ('passwordauthentication ' ~ ('yes' if vs.ssh_password_auth | bool else 'no')) in verify_sshd_words},
+            {'name': 'SSH PermitRootLogin is ' ~ vs.ssh_permit_root_login ~ ' as configured',
+             'ok': ('permitrootlogin ' ~ vs.ssh_permit_root_login) in verify_sshd_words
+                   or (vs.ssh_permit_root_login == 'prohibit-password'
+                       and 'permitrootlogin without-password' in verify_sshd_words)}
+          ] }}
+      when: vs.ssh_harden | bool
+
+    - name: Check the extra SSH settings
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks + [
+            {'name': 'extra sshd settings are active (TCP forwarding stays allowed)',
+             'ok': 'logingracetime 30' in verify_sshd_words and 'allowtcpforwarding yes' in verify_sshd_words}
+          ] }}
+      when: vs.ssh_harden_extra | bool
+
+    - name: Check the modern SSH crypto
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks + [
+            {'name': 'SSH offers no CBC ciphers and no finite-field Diffie-Hellman',
+             'ok': (verify_sshd.stdout | default('')) is search('(?m)^ciphers .*chacha20-poly1305')
+                   and (verify_sshd.stdout | default('')) is not search('(?m)^ciphers .*-cbc')
+                   and (verify_sshd.stdout | default('')) is not search('(?m)^kexalgorithms .*diffie-hellman-group')}
+          ] }}
+      when: vs.ssh_modern_crypto | bool
+
+    - name: Check the firewall
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks + [
+            {'name': 'UFW is active',
+             'ok': verify_ufw_text is search('Status: active')},
+            {'name': 'UFW default policy is deny incoming / allow outgoing',
+             'ok': verify_ufw_text is search('deny [(]incoming[)], allow [(]outgoing[)]')},
+            {'name': 'UFW ' ~ ('limits' if vs.firewall_ssh_rate_limit | bool else 'allows') ~ ' SSH on ' ~ vs.ssh_port ~ '/tcp',
+             'ok': verify_ufw_text is search('(?m)^' ~ vs.ssh_port ~ '/tcp +' ~ ('LIMIT' if vs.firewall_ssh_rate_limit | bool else 'ALLOW'))},
+            {'name': 'UFW allows the extra ports (missing: ' ~ (verify_ufw_missing | join(', ') or 'none') ~ ')',
+             'ok': verify_ufw_missing | length == 0}
+          ] }}
+
+    - name: Check fail2ban
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks + [
+            {'name': 'fail2ban service is running',
+             'ok': (verify_svc['fail2ban.service'] | default({})).state | default('') == 'running'},
+            {'name': 'fail2ban sshd jail is active',
+             'ok': verify_f2b.rc | default(1) == 0},
+            {'name': 'fail2ban jail configuration is in place',
+             'ok': ex['/etc/fail2ban/jail.d/zz-ansible.local']}
+          ] }}
+
+    - name: Check updates, time and journal
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks + [
+            {'name': 'automatic updates are ' ~ ('enabled' if vs.auto_updates_enabled | bool else 'disabled'),
+             'ok': (verify_apt.stdout | default('')) is search('"' ~ ('1' if vs.auto_updates_enabled | bool else '0') ~ '"')}
+          ]
+          + ([{'name': 'chrony is running',
+               'ok': (verify_svc['chrony.service'] | default({})).state | default('') == 'running'}]
+             if vs.base_time_sync | bool and not (vs.is_container | bool) else [])
+          + ([{'name': 'journald size limit is configured',
+               'ok': ex['/etc/systemd/journald.conf.d/99-ansible.conf']}]
+             if vs.base_journald_max_use | length > 0 else []) }}
+
+    - name: Check BBR, IPv6, sysctl and zram
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks + [
+            {'name': 'BBR configuration is in place',
+             'ok': ex['/etc/sysctl.d/99-bbr.conf']},
+            {'name': 'network hardening sysctl file is in place',
+             'ok': ex['/etc/sysctl.d/99-hardening.conf']},
+            {'name': 'IPv6 sysctl file is ' ~ ('present' if vs.disable_ipv6 | bool else 'absent'),
+             'ok': ex['/etc/sysctl.d/99-disable-ipv6.conf'] == (vs.disable_ipv6 | bool)},
+            {'name': 'zram configuration is in place',
+             'ok': ex['/etc/default/zramswap']}
+          ]
+          + ([{'name': 'BBR is the running congestion control',
+               'ok': (verify_sysctl.stdout_lines | default([]))[0] | default('') == 'bbr'},
+              {'name': 'IPv6 is ' ~ ('disabled' if vs.disable_ipv6 | bool else 'enabled') ~ ' in the running kernel',
+               'ok': ((verify_sysctl.stdout_lines | default([]))[1] | default('0') == '1') == (vs.disable_ipv6 | bool)}]
+             if not (vs.is_container | bool) and verify_sysctl.rc | default(1) == 0 else [])
+          + ([{'name': 'zramswap is running',
+               'ok': (verify_svc['zramswap.service'] | default({})).state | default('') == 'running'
+                     or vs.zram_start_failed | bool}]
+             if not (vs.is_container | bool) else []) }}
+
+    - name: Check Docker
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks + [
+            {'name': 'Docker service is running',
+             'ok': (verify_svc['docker.service'] | default({})).state | default('') == 'running'},
+            {'name': 'Docker daemon answers',
+             'ok': verify_docker.rc | default(1) == 0},
+            {'name': 'Docker daemon.json is in place',
+             'ok': ex['/etc/docker/daemon.json']}
+          ]
+          + ([{'name': 'admin user is in the docker group',
+               'ok': 'docker' in (verify_groups.stdout | default('')).split()}]
+             if vs.docker_add_admin_to_group | bool and vs.admin_user != 'root' else []) }}
+
+    - name: Check the admin user and sudo
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks
+          + ([{'name': 'admin user is in the sudo group',
+               'ok': 'sudo' in (verify_groups.stdout | default('')).split()}]
+             if vs.admin_user != 'root' else [])
+          + ([{'name': 'passwordless sudo file is ' ~ ('present' if vs.admin_user_sudo_nopasswd | bool else 'absent'),
+               'ok': ex['/etc/sudoers.d/90-' ~ vs.admin_user] == (vs.admin_user_sudo_nopasswd | bool)}]
+             if vs.admin_user != 'root' else []) }}
+
+    - name: Check that nothing unexpected listens on the network
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks + [
+            {'name': 'no unexpected external TCP listeners (' ~ (verify_open_ports | difference(verify_allowed_ports) | join(' ') or 'none') ~ ')',
+             'ok': (verify_open_ports | difference(verify_allowed_ports) | length) == 0}
+          ] }}
+
+    - name: Check the optional hardening
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks
+          + ([{'name': 'extra sysctl hardening file is in place', 'ok': ex['/etc/sysctl.d/99-ansible-hardening-extra.conf']}] if vs.harden_sysctl | bool else [])
+          + ([{'name': 'sudo hardening drop-in is in place', 'ok': ex[vs.harden_sudo_file]}] if vs.harden_sudo | bool else [])
+          + ([{'name': 'password policy (pwquality) is configured', 'ok': ex['/etc/security/pwquality.conf.d/99-ansible.conf']}] if vs.harden_password_policy | bool else [])
+          + ([{'name': 'core dumps are disabled (limits.d, systemd-coredump)',
+               'ok': ex['/etc/security/limits.d/99-ansible-nocore.conf'] and ex['/etc/systemd/coredump.conf.d/99-ansible.conf']}] if vs.harden_coredumps | bool else [])
+          + ([{'name': 'kernel module blacklist is in place', 'ok': ex['/etc/modprobe.d/99-ansible-blacklist.conf']}] if vs.harden_kernel_modules | bool else [])
+          + ([{'name': 'login banner is in place', 'ok': ex[vs.harden_banner_file]}] if vs.harden_banner | bool else [])
+          + ([{'name': 'cron/at restriction is in place', 'ok': ex['/etc/cron.allow']}] if vs.harden_cron_at | bool else [])
+          + ([{'name': 'audit rules are in place', 'ok': ex['/etc/audit/rules.d/99-ansible.rules']}] if vs.harden_auditd | bool and not (vs.is_container | bool) else []) }}
+
+    # -----------------------------------------------------------------------
+    # Report
+    # -----------------------------------------------------------------------
+    - name: Show every check
+      ansible.builtin.debug:
+        msg: "[{{ 'PASS' if item.ok | bool else 'FAIL' }}] {{ item.name }}"
+      loop: "{{ verify_checks }}"
+      loop_control:
+        label: ""
+
+    - name: Warn when a reboot is still needed
+      ansible.builtin.debug:
+        msg: "A reboot is still required to finish applying updates."
+      when: vs.reboot_required | bool
+
+    - name: Fail when a check failed
+      ansible.builtin.assert:
+        that: verify_checks | rejectattr('ok') | list | length == 0
+        fail_msg: >-
+          {{ verify_checks | rejectattr('ok') | list | length }} of
+          {{ verify_checks | length }} checks failed, see the [FAIL] lines above.
+        success_msg: "All {{ verify_checks | length }} checks passed."
