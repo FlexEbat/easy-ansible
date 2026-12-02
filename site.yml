@@ -3,6 +3,10 @@
   hosts: all
   become: true
   gather_facts: true
+  # Settings of the playbook: everything that is set in vars.yml is used, no
+  # -e options are needed.
+  vars_files:
+    - vars.yml
   # Any failure (pre-flight check or task) stops the whole run at once.
   any_errors_fatal: true
 
@@ -77,7 +81,9 @@
     # sshd configuration is switched off: the playbook does not touch sshd. To
     # use ssh_harden, ssh_port, ssh_harden_extra, ... uncomment this line.
     # - {role: ssh, tags: [ssh]}
-    - {role: firewall, tags: [firewall]}
+    # UFW configuration is switched off: the playbook does not touch the
+    # firewall. To use UFW and firewall_allowed_ports, uncomment this line.
+    # - {role: firewall, tags: [firewall]}
     - {role: kernel, tags: [kernel]}
     - {role: fail2ban, tags: [fail2ban]}
     - {role: docker, tags: [docker]}
@@ -90,11 +96,19 @@
 
     # sshd has been reloaded by now: prove that it listens on the new port and,
     # if asked, close the old port-22 rule.
+    - name: Look for ufw
+      ansible.builtin.stat:
+        path: /usr/sbin/ufw
+      register: site_ufw_bin
+      tags: [ssh, firewall]
+
     - name: Verify the SSH port and clean up the old firewall rule
       ansible.builtin.include_role:
         name: firewall
         tasks_from: ssh_port_cleanup
-      when: ssh_port | int != 22
+      when:
+        - ssh_port | int != 22
+        - site_ufw_bin.stat.exists
       tags: [ssh, firewall]
 
     - name: Write setup summary
@@ -164,7 +178,8 @@
           - "OS:               {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
           - "Admin user:       {{ admin_user }} (sudo group: {{ sudo_group }}, NOPASSWD: {{ admin_user_sudo_nopasswd }})"
           - "SSH:              port {{ ssh_port }}, hardening {{ ssh_harden }} (password login: {{ ssh_password_auth }})"
-          - "Firewall:         ufw, fail2ban on ssh (maxretry {{ fail2ban_maxretry }}, bantime {{ fail2ban_bantime }}, growing: {{ fail2ban_bantime_increment }})"
+          - "Firewall (UFW):  {{ 'installed' if site_ufw_bin.stat.exists else 'off (role commented out in site.yml)' }}"
+          - "fail2ban:         ssh jail, maxretry {{ fail2ban_maxretry }}, bantime {{ fail2ban_bantime }}, growing: {{ fail2ban_bantime_increment }}"
           - "Extra open ports: {{ firewall_allowed_specs | join(', ') if firewall_allowed_specs | length > 0 else 'none' }}"
           - "Auto updates:     {{ auto_updates_enabled }} (auto reboot: {{ auto_reboot }})"
           - "IPv6 disabled:    {{ disable_ipv6 }}"

@@ -1,4 +1,11 @@
 ---
+- name: Install UFW
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+
 - name: Configure the UFW default incoming policy
   community.general.ufw:
     policy: deny

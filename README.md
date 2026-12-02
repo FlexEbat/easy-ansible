@@ -2,7 +2,7 @@
 
 Ansible-плейбук, который за один запуск приводит свежий **Debian-подобный
 дистрибутив (Debian, Ubuntu)** к безопасному и удобному состоянию: обновления,
-firewall (UFW), защита SSH от перебора (fail2ban), Docker, сетевая и ядерная
+защита SSH от перебора (fail2ban), Docker, сетевая и ядерная
 оптимизация. Подходит и для **домашнего компьютера**, и для **сервера (VPS)**;
 запускается на самой машине или удалённо.
 
@@ -22,8 +22,10 @@ firewall (UFW), защита SSH от перебора (fail2ban), Docker, се�
 1. Проверяет ОС и обновляет все пакеты (`apt dist-upgrade`).
 2. Ставит нужные программы: `sudo`, `curl`, `wget`, `git`, `mtr`,
    `chrony`, `zram-tools`, `fail2ban`, `needrestart` и официальный `Docker CE`; включает автообновления.
-3. Включает firewall UFW: входящие закрыты, открыт SSH (порт `ssh_port`, по
-   умолчанию `22/tcp`) и порты, которые вы укажете.
+3. Настройка firewall (UFW) **выключена**: роль `firewall` закомментирована в
+   `site.yml`, и плейбук firewall не трогает. Чтобы включить UFW (входящие
+   закрыты, открыты SSH и порты из `firewall_allowed_ports`), раскомментируйте
+   строку роли `firewall` в `site.yml`.
 4. Включает fail2ban для SSH (jail `sshd`): адрес, с которого несколько раз
    подряд не удалось войти, банится на время. Ваши адреса можно внести в исключения.
 5. Включает BBR, защитные сетевые sysctl, zram-swap, лимит журнала `journald`;
@@ -42,15 +44,16 @@ firewall (UFW), защита SSH от перебора (fail2ban), Docker, се�
 ## Перед запуском
 
 1. **Доступ к консоли.** Для сервера — панель VPS/IPMI, для домашней машины —
-   монитор или второй терминал. Плейбук включает firewall, и ошибка в портах
+   монитор или второй терминал. Если вы включите роль `firewall`, ошибка в портах
    может закрыть доступ по сети.
 2. **Первый запуск долгий:** сначала обновляются все пакеты, ставится Docker.
    Не прерывайте его; после завершения при необходимости перезагрузитесь.
-3. **Настройки.** Скопируйте образец и заполните только нужное:
-   `cp vars.example.yml vars.local.yml`. Все переменные описаны в
-   `vars.example.yml` и в разделе «Переменные». Файл `vars.local.yml` в
-   `.gitignore` и в репозиторий не попадёт. Без файла используются значения по
-   умолчанию, но `admin_user` лучше задать явно (`-e admin_user=<логин>`).
+3. **Настройки.** Откройте `vars.yml` и раскомментируйте то, что нужно: файл
+   подключается к плейбуку автоматически, и используется всё, что в нём указано,
+   ключи `-e` при запуске не нужны. Все переменные описаны там же и в разделе
+   «Переменные». Без правок используются значения по умолчанию; пользователь
+   (`admin_user`) по умолчанию тот, под кем вы запускаете плейбук. Не храните
+   секреты (хэш пароля) в публичном репозитории.
 4. **Ansible.** Нужен пакет `ansible` (в нём уже есть коллекции `ansible.posix`
    и `community.general`):
 
@@ -66,25 +69,26 @@ firewall (UFW), защита SSH от перебора (fail2ban), Docker, се�
 ```bash
 git clone https://github.com/FlexEbat/easy-ansible.git
 cd easy-ansible
-ansible-playbook -i inventory.ini site.yml -K -e admin_user=$USER -e @vars.local.yml
+# при необходимости отредактируйте vars.yml
+ansible-playbook site.yml
 ```
 
-`-K` запрашивает пароль `sudo` (плейбук работает с `become`); `-e @vars.local.yml`
-подключает ваши настройки (если файла нет, уберите этот ключ).
+Больше ничего указывать не нужно: список машин берётся из `inventory.ini`
+(`ansible.cfg`), настройки из `vars.yml`, а пароль `sudo` плейбук спросит сам
+(`BECOME password:`; для root или `NOPASSWD` просто нажмите Enter).
 
 | Команда | Что делает |
 |---|---|
-| `ansible-playbook -i inventory.ini site.yml -K -e admin_user=$USER` | обычный запуск с настройками по умолчанию |
-| то же с `-e @vars.local.yml` | запуск с вашими настройками |
-| то же с `-e ssh_harden=true -e ssh_password_auth=false -e ssh_permit_root_login=no` | закрыть вход по паролю и root-вход в SSH (сначала проверьте вход по ключу!) |
-| то же с `-e preflight_only=true` | только предполётные проверки, ничего не меняется |
-| то же с `--tags ssh,firewall` | только часть плейбука (см. «Теги») |
-| то же с `--check` | пробный прогон без изменений |
-| `ansible-playbook -i inventory.ini verify.yml -K` | проверить результат |
-| `ansible-playbook -i inventory.ini rollback.yml -K -e rollback_confirm=yes --tags fail2ban` | откатить часть настроек (см. «Откат изменений») |
+| `ansible-playbook site.yml` | обычный запуск с настройками из `vars.yml` |
+| `ansible-playbook site.yml -e preflight_only=true` | только предполётные проверки, ничего не меняется |
+| `ansible-playbook site.yml --tags fail2ban,kernel` | только часть плейбука (см. «Теги») |
+| `ansible-playbook site.yml --check` | пробный прогон без изменений |
+| `ansible-playbook verify.yml` | проверить результат |
+| `ansible-playbook rollback.yml -e rollback_confirm=yes --tags fail2ban` | откатить часть настроек (см. «Откат изменений») |
 
-`admin_user` — пользователь, которого плейбук проверяет и при необходимости
-создаёт. Его можно записать в `vars.local.yml` вместо ключа `-e`.
+Чтобы закрыть вход по паролю и root-вход в SSH, раскомментируйте роль `ssh` в
+`site.yml` и в `vars.yml` задайте `ssh_harden: true`, `ssh_password_auth: false`,
+`ssh_permit_root_login: "no"` (сначала проверьте вход по ключу!).
 
 ## Запуск на домашнем компьютере или домашнем сервере
 
@@ -99,20 +103,19 @@ sudo apt-get update && sudo apt-get install -y ansible git
 git clone https://github.com/FlexEbat/easy-ansible.git
 cd easy-ansible
 
-# 3. настройки (по желанию), затем запуск
-cp vars.example.yml vars.local.yml      # отредактируйте
-ansible-playbook -i inventory.ini site.yml -K -e admin_user=$USER -e @vars.local.yml
+# 3. настройки (по желанию: vars.yml), затем запуск
+ansible-playbook site.yml
 
 # 4. проверка
-ansible-playbook -i inventory.ini verify.yml -K
+ansible-playbook verify.yml
 ```
 
-Для дома разумно в `vars.local.yml` задать:
+Для дома разумно в `vars.yml` задать:
 
 | Что | Переменная |
 |---|---|
 | ваша домашняя сеть, чтобы fail2ban её не банил | `fail2ban_ignore_ips: [192.168.1.0/24]` |
-| порты, к которым подключаются из дома (например, Samba) | `firewall_allowed_ports: [{port: 445, proto: tcp, from: 192.168.1.0/24}]` |
+| порты, к которым подключаются из дома (например, Samba), нужна включённая роль `firewall` | `firewall_allowed_ports: [{port: 445, proto: tcp, from: 192.168.1.0/24}]` |
 | оставить IPv6, если он нужен сети | `disable_ipv6: false` |
 | порты Docker только на localhost | `docker_default_bind_ip: 127.0.0.1` |
 
@@ -149,15 +152,15 @@ git clone https://github.com/FlexEbat/easy-ansible.git
 cd easy-ansible
 
 # 3. настройки
-cp vars.example.yml vars.local.yml      # отредактируйте: admin_user, ключ, порты
-ansible-playbook -i inventory.ini site.yml -e @vars.local.yml
+# отредактируйте vars.yml: admin_user, ключ, порты
+ansible-playbook site.yml
 
 # 4. проверка
-ansible-playbook -i inventory.ini verify.yml
+ansible-playbook verify.yml
 ```
 
-Под root `-K` и `-e admin_user=...` не нужны, если `admin_user` записан в
-`vars.local.yml`. Пример для сервера:
+Под root пароль `sudo` вводить не нужно (просто Enter), а `admin_user` задайте в
+`vars.yml`. Пример для сервера:
 
 ```yaml
 admin_user: admin                     # создастся, если его нет
@@ -184,12 +187,15 @@ docker_default_bind_ip: 127.0.0.1
 ssh admin@203.0.113.10        # должно пустить по ключу, без пароля
 ```
 
-Затем на сервере:
+Затем раскомментируйте роль `ssh` в `site.yml`, в `vars.yml` задайте
 
-```bash
-ansible-playbook -i inventory.ini site.yml -e @vars.local.yml \
-  -e ssh_harden=true -e ssh_password_auth=false -e ssh_permit_root_login=no
+```yaml
+ssh_harden: true
+ssh_password_auth: false
+ssh_permit_root_login: "no"
 ```
+
+и запустите `ansible-playbook site.yml` ещё раз.
 
 Плейбук откажется отключать пароли, если у `admin_user` нет ключей в
 `authorized_keys`. Настройка применяется через `reload`, текущие сессии не
@@ -205,7 +211,7 @@ git clone https://github.com/FlexEbat/easy-ansible.git
 cd easy-ansible
 ansible-galaxy collection install -r requirements.yml
 
-cp vars.example.yml vars.local.yml      # отредактируйте
+# отредактируйте vars.yml
 
 # собственный inventory
 cat > prod.ini <<'EOF'
@@ -213,36 +219,35 @@ cat > prod.ini <<'EOF'
 prod-01 ansible_host=203.0.113.10 ansible_user=admin
 EOF
 
-ansible-playbook -i prod.ini site.yml -K -e @vars.local.yml
+ansible-playbook -i prod.ini site.yml
 
 # проверка
-ansible-playbook -i prod.ini verify.yml -K
+ansible-playbook -i prod.ini verify.yml
 ```
 
 - **Используйте свой `prod.ini`, а не `inventory.ini`.** В `inventory.ini` есть
   группа `[local]`, а в плейбуке `hosts: all`: запуск с ним настроил бы заодно и
   ваш ноутбук.
-- `-K` запрашивает пароль `sudo` для `ansible_user` (не нужен при
-  `admin_user_sudo_nopasswd: true`).
-- Закрыть вход по паролю: добавьте к команде
-  `-e ssh_harden=true -e ssh_password_auth=false -e ssh_permit_root_login=no`.
+- Пароль `sudo` для `ansible_user` плейбук спросит сам (при `NOPASSWD` нажмите Enter).
+- Закрыть вход по паролю: раскомментируйте роль `ssh` в `site.yml` и задайте
+  `ssh_harden`, `ssh_password_auth: false`, `ssh_permit_root_login: "no"` в `vars.yml`.
 - Дополнительно проверьте firewall **у хостера** (облачные security groups):
   порты должны быть открыты и там.
 
 ## Повторный запуск и изменение настроек
 
-Отредактируйте `vars.local.yml` и запустите плейбук ещё раз: применятся только
+Отредактируйте `vars.yml` и запустите плейбук ещё раз: применятся только
 различия. Примеры:
 
 | Что нужно | Как |
 |---|---|
-| открыть порт | добавить запись в `firewall_allowed_ports` |
+| открыть порт (нужна включённая роль `firewall`) | добавить запись в `firewall_allowed_ports` |
 | не банить свой адрес | добавить его в `fail2ban_ignore_ips` |
 | оставить IPv6 | `disable_ipv6: false` (конфиги удалятся, IPv6 вернётся после перезагрузки) |
 | выключить автообновления | `auto_updates_enabled: false` |
 | вернуть вход по паролю | `ssh_harden: false` (drop-in удаляется) |
 | не ставить `chrony` | `base_time_sync: false` |
-| посмотреть, что получилось | `ansible-playbook -i inventory.ini verify.yml -K` и `cat /etc/ansible-setup-summary.json` |
+| посмотреть, что получилось | `ansible-playbook verify.yml` и `cat /etc/ansible-setup-summary.json` |
 
 Полный список переменных — в разделе «Переменные».
 
@@ -252,8 +257,8 @@ ansible-playbook -i prod.ini verify.yml -K
 
 ```bash
 tar -C "$HOME" -czf - easy-ansible | lxc exec linux-lab -- bash -lc 'tar -xzf - -C /root'
-lxc exec linux-lab -- bash -lc 'cd /root/easy-ansible && apt-get install -y ansible && ansible-playbook -i inventory.ini site.yml -e admin_user=labadmin'
-lxc exec linux-lab -- bash -lc 'cd /root/easy-ansible && ansible-playbook -i inventory.ini verify.yml'
+lxc exec linux-lab -- bash -lc 'cd /root/easy-ansible && apt-get install -y ansible && ansible-playbook site.yml'
+lxc exec linux-lab -- bash -lc 'cd /root/easy-ansible && ansible-playbook verify.yml'
 ```
 
 В контейнере kernel-настройки (BBR, sysctl, zram, параметры загрузки) только
@@ -302,7 +307,7 @@ Ubuntu 24.04, второй запуск не должен ничего меня�
   проверяются `PasswordAuthentication` и `PermitRootLogin` из настроек
   плейбука; при `ssh_harden_extra` и `ssh_modern_crypto` — их значения в
   `sshd -T`;
-- firewall: UFW active, политика по умолчанию, порт SSH разрешён (`LIMIT` при
+- firewall (только если UFW установлен, то есть роль `firewall` включена): UFW active, политика по умолчанию, порт SSH разрешён (`LIMIT` при
   `firewall_ssh_rate_limit`), `firewall_allowed_ports` вместе с протоколом;
 - fail2ban: служба запущена, jail `sshd` активен, конфигурация на месте;
 - автообновления, `chrony`, лимит `journald`;
@@ -319,7 +324,7 @@ Ubuntu 24.04, второй запуск не должен ничего меня�
 Запуск:
 
 ```bash
-ansible-playbook -i inventory.ini verify.yml -K
+ansible-playbook verify.yml
 ```
 
 Каждая проверка печатается как `[PASS]` или `[FAIL]`; если есть хотя бы один
@@ -327,8 +332,8 @@ ansible-playbook -i inventory.ini verify.yml -K
 
 ## Переменные
 
-Свои значения хранятся в `vars.local.yml` (копия `vars.example.yml`); файл
-подключается ключом `-e @vars.local.yml`.
+Свои значения хранятся в `vars.yml`: файл подключается к `site.yml`
+автоматически, ключи `-e` не нужны.
 
 Общие переменные (`admin_user*`, `firewall_allowed_ports`, определение ОС)
 лежат в `group_vars/all.yml`. Всё, что относится к одной роли, — в
@@ -368,14 +373,14 @@ ansible-playbook -i inventory.ini verify.yml -K
 | `docker_log_max_size` / `docker_log_max_file` | `10m` / `3` | ротация логов Docker |
 | `docker_live_restore` | `true` | не останавливать контейнеры при рестарте daemon |
 
-Пример дополнительных портов:
+Пример дополнительных портов (в `vars.yml`, нужна включённая роль `firewall`):
 
-```bash
-ansible-playbook site.yml -e '{"firewall_allowed_ports":[
-  {"port": 80, "proto": "tcp"},
-  {"port": 443, "proto": "tcp"},
-  {"port": 5432, "proto": "tcp", "from": "10.0.0.0/8"}
-]}'
+```yaml
+firewall_allowed_ports:
+  - {port: 80, proto: tcp}
+  - {port: 443, proto: tcp}
+  - {port: 443, proto: udp}
+  - {port: 445, proto: tcp, from: 192.168.1.0/24}
 ```
 
 ## Что именно настраивается
@@ -427,25 +432,28 @@ ansible-playbook site.yml -e '{"firewall_allowed_ports":[
 UFW открывает порт SSH (по умолчанию `22/tcp`; UFW — с `limit`: не более 6 новых подключений за
 30 секунд с одного адреса).
 
-Опционально (`-e ssh_harden=true`) роль `ssh` пишет drop-in
+Опционально (`ssh_harden: true` в `vars.yml`) роль `ssh` пишет drop-in
 `/etc/ssh/sshd_config.d/00-ansible-hardening.conf` (читается первым, поэтому
 перекрывает, например, файлы cloud-init): `PermitRootLogin`, `PubkeyAuthentication`,
 `PasswordAuthentication`, `MaxAuthTries`, `X11Forwarding`. Порт можно сменить
 (`ssh_port`, см. «Расширенная настройка SSH»).
 Конфигурация проверяется `sshd -t`, применяется через `reload`
-(текущие сессии не разрываются). Для отключения паролей:
+(текущие сессии не разрываются). Для отключения паролей в `vars.yml`:
 
-```bash
-ansible-playbook site.yml -e ssh_harden=true -e ssh_password_auth=false \
-  -e '{"admin_user_authorized_keys": ["ssh-ed25519 AAAA... me@laptop"]}'
+```yaml
+ssh_harden: true
+ssh_password_auth: false
+admin_user_authorized_keys:
+  - ssh-ed25519 AAAA... me@laptop
 ```
 
 Плейбук откажется отключать пароли, если у `admin_user` нет непустого
-`authorized_keys` (защита от потери доступа). `ssh_harden=false` удаляет drop-in.
+`authorized_keys` (защита от потери доступа). `ssh_harden: false` удаляет drop-in.
 
 ### Firewall
 
-- UFW: default incoming `deny`, outgoing `allow`, routed `deny`. Порт SSH
+- Роль `firewall` по умолчанию **выключена** (закомментирована в `site.yml`);
+  описание ниже относится к включённой роли. UFW: default incoming `deny`, outgoing `allow`, routed `deny`. Порт SSH
   (`ssh_port`, по умолчанию `22/tcp`) разрешён явно, с `limit` (не более 6 новых
   подключений за 30 секунд с одного адреса; отключается
   `firewall_ssh_rate_limit: false`).
@@ -568,7 +576,7 @@ ansible-playbook site.yml -e ssh_harden=true -e ssh_password_auth=false \
 
 ## Теги
 
-Запуск части плейбука: `ansible-playbook -i inventory.ini site.yml --tags ssh,firewall -K`. Предполётные проверки, учётка
+Запуск части плейбука: `ansible-playbook site.yml --tags ssh,firewall`. Предполётные проверки, учётка
 администратора и итоговая сводка выполняются всегда.
 
 | Тег | Что выполняется |
@@ -596,7 +604,7 @@ ansible-playbook site.yml -e ssh_harden=true -e ssh_password_auth=false \
 
 ## Дополнительная защита (всё выключено по умолчанию)
 
-Включается по пунктам в `vars.local.yml` и отключается обратно: выставьте `false` и запустите плейбук снова.
+Включается по пунктам в `vars.yml` и отключается обратно: выставьте `false` и запустите плейбук снова.
 
 - **`harden_sysctl`** — `kernel.kptr_restrict=2`, `kernel.yama.ptrace_scope=1`,
   `kernel.unprivileged_bpf_disabled=1`, `net.core.bpf_jit_harden=2`,
@@ -660,7 +668,7 @@ compose).
 Откатывает отдельные части настроек по тегам, вместо ручных команд:
 
 ```bash
-ansible-playbook -i inventory.ini rollback.yml -K -e rollback_confirm=yes --tags fail2ban,zram
+ansible-playbook rollback.yml -e rollback_confirm=yes --tags fail2ban,zram
 ```
 
 Меры предосторожности: без `-e rollback_confirm=yes` и хотя бы одного тега
@@ -732,7 +740,7 @@ ansible-playbook -i inventory.ini rollback.yml -K -e rollback_confirm=yes --tags
 ├── site.yml
 ├── group_vars/all.yml
 ├── requirements.yml
-├── vars.example.yml           # справочник по всем настройкам (копируется в vars.local.yml)
+├── vars.yml           # справочник по всем настройкам (копируется в vars.yml)
 ├── verify.yml                 # проверка результата (читает систему, ничего не меняет)
 ├── rollback.yml               # откат частей настроек по тегам (ufw, fail2ban, sysctl, zram, docker)
 ├── ci/                        # профили и annotate.py для проверки идемпотентности в CI
@@ -756,7 +764,7 @@ ansible-playbook -i inventory.ini rollback.yml -K -e rollback_confirm=yes --tags
   запуск должен дать `changed=0`.
 - SSH по умолчанию остаётся в конфигурации дистрибутива: порт 22, вход по
   паролю включён (UFW ограничивает частоту подключений, fail2ban банит
-  перебор). Для продакшена включите `ssh_harden` с `ssh_password_auth=false`
+  перебор). Для продакшена включите `ssh_harden` с `ssh_password_auth: false`
   и ключами.
 - fail2ban не банит loopback и адреса из `fail2ban_ignore_ips`. Добавьте сюда
   свои management-адреса, чтобы опечатки в пароле не привели к блокировке.

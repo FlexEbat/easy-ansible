@@ -14,7 +14,6 @@ base_packages:
   - curl
   - openssh-client
   - procps
-  - ufw
   - mtr
   - zram-tools
   - unattended-upgrades

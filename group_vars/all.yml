@@ -20,10 +20,14 @@ is_container: >-
 # ---------------------------------------------------------------------------
 # Admin user / sudo
 # ---------------------------------------------------------------------------
-# Default to the account Ansible connects with. This is correct for both local
-# and remote runs; the control node's $USER is not used. Override with:
-#   ansible-playbook site.yml -e admin_user=alice
-admin_user: "{{ ansible_user | default(ansible_user_id | default('root'), true) }}"
+# Default to the account the playbook is run as: ansible_user from the
+# inventory for remote runs, the invoking user (also behind sudo) for a local
+# run. Set admin_user in vars.yml to override.
+admin_user: >-
+  {{ ansible_user
+     | default((lookup('env', 'SUDO_USER') or lookup('env', 'USER') or 'root')
+               if (ansible_connection | default('')) == 'local'
+               else ansible_facts['user_id'] | default('root'), true) }}
 admin_user_groups:
   - "{{ sudo_group }}"
 # A newly created user has a locked password and no SSH key, so it cannot log
