@@ -21,7 +21,7 @@ firewall (UFW), защита SSH от перебора (fail2ban), Docker, се�
 
 1. Проверяет ОС и обновляет все пакеты (`apt dist-upgrade`).
 2. Ставит нужные программы: `sudo`, `curl`, `wget`, `git`, `mtr`,
-   `chrony`, `zram-tools`, `fail2ban` и официальный `Docker CE`; включает автообновления.
+   `chrony`, `zram-tools`, `fail2ban`, `needrestart` и официальный `Docker CE`; включает автообновления.
 3. Включает firewall UFW: входящие закрыты, открыт SSH (порт `ssh_port`, по
    умолчанию `22/tcp`) и порты, которые вы укажете.
 4. Включает fail2ban для SSH (jail `sshd`): адрес, с которого несколько раз
@@ -81,6 +81,7 @@ ansible-playbook -i inventory.ini site.yml -K -e admin_user=$USER -e @vars.local
 | то же с `--tags ssh,firewall` | только часть плейбука (см. «Теги») |
 | то же с `--check` | пробный прогон без изменений |
 | `ansible-playbook -i inventory.ini verify.yml -K` | проверить результат |
+| `ansible-playbook -i inventory.ini rollback.yml -K -e rollback_confirm=yes --tags fail2ban` | откатить часть настроек (см. «Откат изменений») |
 
 `admin_user` — пользователь, которого плейбук проверяет и при необходимости
 создаёт. Его можно записать в `vars.local.yml` вместо ключа `-e`.
@@ -355,6 +356,11 @@ ansible-playbook -i inventory.ini verify.yml -K
 | `zram_percent` / `zram_algorithm` / `zram_priority` | `50` / `zstd` / `100` | параметры zram |
 | `fail2ban_ignore_ips` | `[]` | IP и подсети, которые fail2ban никогда не заблокирует (loopback игнорируется всегда) |
 | `fail2ban_maxretry` / `fail2ban_findtime` / `fail2ban_bantime` | `5` / `10m` / `1h` | бан после стольких неудачных входов за указанное время, на указанный срок |
+| `fail2ban_sshd_mode` | `aggressive` | `normal`: только неудачные входы; `aggressive`: ещё и сканеры, плохие баннеры, повторные обрывы до входа |
+| `fail2ban_bantime_increment` / `fail2ban_bantime_maxtime` | `true` / `4w` | каждый следующий бан того же адреса вдвое дольше (1ч, 2ч, 4ч...) до максимума |
+| `fail2ban_dbpurgeage` | `5w` | сколько хранится история банов (не меньше `fail2ban_bantime_maxtime`, иначе счётчик сбрасывается) |
+| `needrestart_enabled` / `needrestart_mode` | `true` / `a` | перезапуск служб после обновлений: `a` автоматически, `l` только показать, `i` спросить |
+| `needrestart_skip_services` | `[docker, containerd]` | службы, которые не перезапускаются автоматически (перезапуск Docker может остановить контейнеры) |
 | `docker_service_enabled` | `true` | включает/выключает Docker |
 | `docker_add_admin_to_group` | `true` | добавить `admin_user` в группу `docker` |
 | `docker_default_bind_ip` | `""` | адрес по умолчанию для опубликованных портов; `127.0.0.1` закрывает их от интернета |
@@ -453,17 +459,38 @@ ansible-playbook site.yml -e ssh_harden=true -e ssh_password_auth=false \
 
 - Роль `fail2ban` ставит `fail2ban` и `python3-systemd` и настраивает один jail,
   `sshd`: он читает журнал systemd (backend `systemd`), поэтому `rsyslog` и
-  `/var/log/auth.log` не нужны.
+  `/var/log/auth.log` не нужны. SSH защищён всегда, независимо от роли `ssh`.
 - Конфигурация лежит в `/etc/fail2ban/jail.d/zz-ansible.local` (`.local` читается
   после всех `.conf`, поэтому перекрывает значения Debian/Ubuntu по умолчанию):
-  `maxretry`, `findtime`, `bantime`, `ignoreip` и порт SSH (`ssh_port`).
+  `maxretry`, `findtime`, `bantime`, `ignoreip`, порт SSH (`ssh_port`) и режим
+  фильтра. Срок хранения истории банов — в `/etc/fail2ban/fail2ban.d/zz-ansible.local`.
 - Адрес банится на `fail2ban_bantime` (1 час) после `fail2ban_maxretry` (5)
   неудачных входов в течение `fail2ban_findtime` (10 минут). Бан делает
   стандартное действие дистрибутива (nftables/iptables), рядом с правилами UFW.
+- **Растущие баны:** каждый следующий бан того же адреса вдвое дольше
+  предыдущего (1 ч, 2 ч, 4 ч, ... до `fail2ban_bantime_maxtime`, по умолчанию
+  4 недели). Для этого история банов хранится `fail2ban_dbpurgeage` (5 недель).
+- **Режим `aggressive`** (`fail2ban_sshd_mode`) ловит не только неудачные входы,
+  но и сканеры, которые подключаются и обрываются, не дойдя до входа, и плохие
+  баннеры. Если это даёт ложные срабатывания (например, мониторинг, который
+  просто проверяет порт), добавьте его адрес в `fail2ban_ignore_ips` или
+  поставьте `normal`.
 - В исключения (`ignoreip`) всегда входит loopback; свои адреса и подсети
   добавляйте в `fail2ban_ignore_ips`, чтобы опечатка в пароле не привела к бану.
 - Служба включается и запускается; плейбук ждёт, пока jail `sshd` станет
   активным (`fail2ban-client status sshd`).
+
+### needrestart
+
+- Пакет `needrestart` (роль `base`) после обновлений находит службы, которые
+  всё ещё используют старые версии библиотек, и перезапускает их, чтобы
+  исправленные уязвимости не оставались в памяти до перезагрузки.
+- Конфигурация `/etc/needrestart/conf.d/zz-ansible.conf`: режим
+  `needrestart_mode` (`a`: автоматически) и `needrestart_skip_services`. Docker и
+  containerd по умолчанию не перезапускаются автоматически: это может остановить
+  контейнеры.
+- Новое ядро и обновление `libc` так по-прежнему требуют перезагрузки:
+  needrestart её не делает, а плейбук сообщает об этом в итогах.
 
 ### BBR, IPv6 и sysctl hardening
 
@@ -546,7 +573,7 @@ ansible-playbook site.yml -e ssh_harden=true -e ssh_password_auth=false \
 
 | Тег | Что выполняется |
 |---|---|
-| `base`, `ssh`, `firewall`, `fail2ban`, `kernel`, `docker` | одноимённые роли |
+| `base`, `ssh`, `firewall`, `fail2ban`, `kernel`, `docker` | одноимённые роли (`ssh` по умолчанию выключена в `site.yml`) |
 | `docker_prune` | очистка Docker |
 | `hardening` | вся дополнительная защита |
 | `sysctl`, `sudo`, `pwquality`, `coredump`, `modules`, `banner`, `cron`, `mac`, `auditd`, `logrotate` | отдельные пункты защиты |
@@ -628,9 +655,45 @@ compose).
 
 ## Откат изменений
 
-Основной способ: **вернуть переменную в `false` (или удалить) и запустить
-плейбук снова** — созданные файлы будут удалены. Часть эффектов видна только
-после перезагрузки (уже применённые sysctl, загруженные модули).
+### Плейбук rollback.yml
+
+Откатывает отдельные части настроек по тегам, вместо ручных команд:
+
+```bash
+ansible-playbook -i inventory.ini rollback.yml -K -e rollback_confirm=yes --tags fail2ban,zram
+```
+
+Меры предосторожности: без `-e rollback_confirm=yes` и хотя бы одного тега
+плейбук ничего не делает; откат «всего сразу» не предусмотрен.
+
+| Тег | Что делает |
+|---|---|
+| `ufw` | удаляет все правила UFW и выключает firewall |
+| `fail2ban` | останавливает и отключает fail2ban, удаляет его конфигурацию из плейбука |
+| `needrestart` | удаляет конфигурацию needrestart из плейбука |
+| `sysctl` | удаляет файлы BBR, сетевого и расширенного hardening, отключения IPv6 и параметр загрузки ядра, обновляет GRUB, перечитывает sysctl |
+| `zram` | останавливает и отключает zram-swap |
+| `docker` | удаляет таймер очистки и `daemon.json` |
+
+Дополнительные ключи:
+
+- `-e rollback_purge_packages=true` — ещё и удалить пакеты (`fail2ban`,
+  `needrestart`, `zram-tools`, Docker CE с репозиторием и ключом).
+- `-e rollback_stop_docker=true` — остановить и отключить Docker (без ключа
+  работающий Docker и его контейнеры не трогаются; `daemon.json` перестанет
+  действовать после следующего перезапуска Docker).
+
+Данные Docker (`/var/lib/docker`) плейбук не удаляет никогда. Значения ядра,
+которые уже применены (BBR, sysctl, отключённый IPv6), возвращаются к
+умолчаниям дистрибутива после перезагрузки. CI проверяет `rollback.yml`: после
+отката файлы плейбука должны исчезнуть, а с `rollback_purge_packages=true` пакеты
+быть удалены.
+
+### Остальные настройки
+
+Основной способ для всего, что не покрыто `rollback.yml`: **вернуть переменную в
+`false` (или удалить) и запустить плейбук снова**, созданные файлы будут удалены.
+Часть эффектов видна только после перезагрузки.
 
 | Что откатить | Как |
 |---|---|
@@ -643,8 +706,7 @@ compose).
 | AppArmor в GRUB | `harden_mac: false` (удаляет `/etc/default/grub.d/99-ansible-apparmor.cfg` и обновляет GRUB), перезагрузка |
 | auditd | `harden_auditd: false`; пакет: `sudo apt purge auditd` |
 | Модули ядра | `harden_kernel_modules: false`, перезагрузка |
-| Очистка Docker | `docker_prune_enabled: false` |
-| fail2ban | `sudo systemctl disable --now fail2ban` и `sudo rm /etc/fail2ban/jail.d/zz-ansible.local`; снять бан: `sudo fail2ban-client set sshd unbanip ВАШ_IP` |
+| Снять бан fail2ban | `sudo fail2ban-client set sshd unbanip ВАШ_IP` |
 | Потерян доступ по SSH | консоль хостера → удалите drop-in SSH (строка выше), проверьте `sudo ss -ltnp`, правила firewall и firewall хостера |
 
 ## Если что-то пошло не так
@@ -672,6 +734,7 @@ compose).
 ├── requirements.yml
 ├── vars.example.yml           # справочник по всем настройкам (копируется в vars.local.yml)
 ├── verify.yml                 # проверка результата (читает систему, ничего не меняет)
+├── rollback.yml               # откат частей настроек по тегам (ufw, fail2ban, sysctl, zram, docker)
 ├── ci/                        # профили и annotate.py для проверки идемпотентности в CI
 ├── .github/workflows/idempotency.yml
 └── roles/                     # у каждой роли свои defaults/main.yml

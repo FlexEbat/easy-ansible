@@ -24,6 +24,18 @@ base_packages:
 # of the host.
 # ---------------------------------------------------------------------------
 base_time_sync: true
+# needrestart restarts services that still use old libraries after package
+# updates, so fixed vulnerabilities are not left running in memory until the
+# next reboot. a = restart automatically, l = only list, i = ask (interactive).
+needrestart_enabled: true
+needrestart_mode: a
+needrestart_config: /etc/needrestart/conf.d/zz-ansible.conf
+# Services that are never restarted automatically: restarting the Docker daemon
+# can stop containers.
+needrestart_skip_services:
+  - docker
+  - containerd
+
 base_packages_time_sync:
   - chrony
 base_time_sync_service: chrony

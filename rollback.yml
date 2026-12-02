@@ -1,0 +1,239 @@
+---
+# Rolls back what site.yml set up, one part at a time, selected by tags:
+#
+#   ansible-playbook -i inventory.ini rollback.yml -K -e rollback_confirm=yes --tags ufw,fail2ban
+#
+# Tags: ufw, fail2ban, needrestart, sysctl, zram, docker.
+#
+# It is deliberately cautious:
+#   * nothing runs without -e rollback_confirm=yes and at least one --tags;
+#   * packages are kept unless -e rollback_purge_packages=true is given;
+#   * Docker data (/var/lib/docker) and running containers are never touched;
+#     the Docker daemon is only stopped with -e rollback_stop_docker=true.
+#
+# Kernel values that were already applied (BBR, hardening sysctl, disabled
+# IPv6) go back to the distribution defaults after a reboot.
+- name: Roll back changes made by site.yml
+  hosts: all
+  become: true
+  gather_facts: false
+
+  vars:
+    rollback_purge_packages: false
+    rollback_stop_docker: false
+
+  pre_tasks:
+    - name: Require an explicit confirmation
+      ansible.builtin.assert:
+        that: (rollback_confirm | default('')) == 'yes'
+        fail_msg: >-
+          Rollback changes the system. Add -e rollback_confirm=yes to confirm.
+      tags: [always]
+
+    - name: Require at least one tag
+      ansible.builtin.assert:
+        that: (ansible_run_tags | difference(['all', 'always'])) | length > 0
+        fail_msg: >-
+          Choose what to roll back with --tags (ufw, fail2ban, needrestart,
+          sysctl, zram, docker). A rollback of everything at once is not offered.
+      tags: [always]
+
+  tasks:
+    # -----------------------------------------------------------------------
+    # UFW: all rules are deleted and the firewall is switched off
+    # -----------------------------------------------------------------------
+    - name: Look for ufw
+      ansible.builtin.stat:
+        path: /usr/sbin/ufw
+      register: rollback_ufw_bin
+      tags: [ufw]
+
+    - name: Reset and disable UFW
+      community.general.ufw:
+        state: reset
+      when: rollback_ufw_bin.stat.exists
+      tags: [ufw]
+
+    # -----------------------------------------------------------------------
+    # fail2ban
+    # -----------------------------------------------------------------------
+    - name: Stop and disable fail2ban
+      ansible.builtin.systemd_service:
+        name: fail2ban
+        state: stopped
+        enabled: false
+      register: rollback_f2b
+      failed_when: rollback_f2b is failed and 'Could not find' not in (rollback_f2b.msg | default(''))
+      tags: [fail2ban]
+
+    - name: Remove the fail2ban configuration of the playbook
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/fail2ban/jail.d/zz-ansible.local
+        - /etc/fail2ban/fail2ban.d/zz-ansible.local
+      tags: [fail2ban]
+
+    - name: Remove the fail2ban package
+      ansible.builtin.apt:
+        name: fail2ban
+        state: absent
+        purge: true
+      when: rollback_purge_packages | bool
+      tags: [fail2ban]
+
+    # -----------------------------------------------------------------------
+    # needrestart
+    # -----------------------------------------------------------------------
+    - name: Remove the needrestart configuration of the playbook
+      ansible.builtin.file:
+        path: /etc/needrestart/conf.d/zz-ansible.conf
+        state: absent
+      tags: [needrestart]
+
+    - name: Remove the needrestart package
+      ansible.builtin.apt:
+        name: needrestart
+        state: absent
+        purge: true
+      when: rollback_purge_packages | bool
+      tags: [needrestart]
+
+    # -----------------------------------------------------------------------
+    # sysctl: BBR, network hardening, extra hardening, IPv6
+    # -----------------------------------------------------------------------
+    - name: Remove the sysctl files of the playbook
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/sysctl.d/99-bbr.conf
+        - /etc/sysctl.d/99-hardening.conf
+        - /etc/sysctl.d/99-disable-ipv6.conf
+        - /etc/sysctl.d/99-ansible-hardening-extra.conf
+      tags: [sysctl]
+
+    - name: Remove the kernel command line drop-in that disables IPv6
+      ansible.builtin.file:
+        path: /etc/default/grub.d/99-disable-ipv6.cfg
+        state: absent
+      register: rollback_grub
+      tags: [sysctl]
+
+    - name: Look for update-grub
+      ansible.builtin.stat:
+        path: /usr/sbin/update-grub
+      register: rollback_update_grub
+      tags: [sysctl]
+
+    - name: Regenerate the GRUB configuration
+      ansible.builtin.command:
+        cmd: update-grub
+      changed_when: true
+      when:
+        - rollback_grub is changed
+        - rollback_update_grub.stat.exists
+      tags: [sysctl]
+
+    - name: Reload the remaining sysctl files
+      ansible.builtin.command:
+        cmd: sysctl --system
+      changed_when: false
+      failed_when: false
+      tags: [sysctl]
+
+    # -----------------------------------------------------------------------
+    # zram
+    # -----------------------------------------------------------------------
+    - name: Stop and disable zram swap
+      ansible.builtin.systemd_service:
+        name: zramswap
+        state: stopped
+        enabled: false
+      register: rollback_zram
+      failed_when: rollback_zram is failed and 'Could not find' not in (rollback_zram.msg | default(''))
+      tags: [zram]
+
+    - name: Remove the zram-tools package
+      ansible.builtin.apt:
+        name: zram-tools
+        state: absent
+        purge: true
+      when: rollback_purge_packages | bool
+      tags: [zram]
+
+    # -----------------------------------------------------------------------
+    # Docker
+    # -----------------------------------------------------------------------
+    - name: Stop and disable the Docker cleanup timer
+      ansible.builtin.systemd_service:
+        name: docker-prune.timer
+        state: stopped
+        enabled: false
+      register: rollback_prune
+      failed_when: rollback_prune is failed and 'Could not find' not in (rollback_prune.msg | default(''))
+      tags: [docker]
+
+    - name: Remove the Docker cleanup units
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}"
+        state: absent
+      loop: [docker-prune.service, docker-prune.timer]
+      register: rollback_prune_units
+      tags: [docker]
+
+    - name: Reload systemd after removing the cleanup units
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: rollback_prune_units is changed
+      tags: [docker]
+
+    - name: Remove the Docker daemon configuration of the playbook
+      ansible.builtin.file:
+        path: /etc/docker/daemon.json
+        state: absent
+      tags: [docker]
+
+    - name: Stop and disable the Docker daemon
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop: [docker.service, docker.socket, containerd.service]
+      register: rollback_docker_stop
+      failed_when: rollback_docker_stop is failed and 'Could not find' not in (rollback_docker_stop.msg | default(''))
+      when: (rollback_stop_docker | bool) or (rollback_purge_packages | bool)
+      tags: [docker]
+
+    - name: Remove the Docker packages
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: absent
+        purge: true
+      when: rollback_purge_packages | bool
+      tags: [docker]
+
+    - name: Remove the Docker apt repository and key
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/apt/sources.list.d/docker.sources
+        - /etc/apt/keyrings/docker.asc
+      when: rollback_purge_packages | bool
+      tags: [docker]
+
+  post_tasks:
+    - name: Remind about the reboot
+      ansible.builtin.debug:
+        msg: >-
+          Reboot the machine to bring the kernel back to the distribution
+          defaults (BBR, hardening sysctl, IPv6).
+      when: "'sysctl' in ansible_run_tags"
+      tags: [always]

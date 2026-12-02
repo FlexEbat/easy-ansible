@@ -18,3 +18,17 @@ fail2ban_bantime: 1h
 # add your own management IPs or networks (for example your home network) so a
 # typo in a password cannot lock you out.
 fail2ban_ignore_ips: []
+
+# SSH detection mode of the sshd filter: normal (failed logins only) or
+# aggressive (also catches scanners that connect and drop without logging in,
+# bad protocol banners, repeated pre-auth disconnects).
+fail2ban_sshd_mode: aggressive
+
+# Repeat offenders: every new ban of the same address lasts twice as long as
+# the previous one (1h, 2h, 4h, ...), up to fail2ban_bantime_maxtime.
+fail2ban_bantime_increment: true
+fail2ban_bantime_maxtime: 4w
+# The ban history has to be kept at least as long as the longest ban, or the
+# counter restarts (fail2ban forgets bans after 1 day by default).
+fail2ban_dbpurgeage: 5w
+fail2ban_config_file: /etc/fail2ban/fail2ban.d/zz-ansible.local

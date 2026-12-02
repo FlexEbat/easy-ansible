@@ -42,6 +42,8 @@
           - /etc/docker/daemon.json
           - /etc/systemd/journald.conf.d/99-ansible.conf
           - /etc/fail2ban/jail.d/zz-ansible.local
+          - /etc/fail2ban/fail2ban.d/zz-ansible.local
+          - /etc/needrestart/conf.d/zz-ansible.conf
           - "/etc/sudoers.d/90-{{ vs.admin_user }}"
           - /etc/sysctl.d/99-ansible-hardening-extra.conf
           - /etc/security/pwquality.conf.d/99-ansible.conf
@@ -94,6 +96,14 @@
       ansible.builtin.command:
         cmd: fail2ban-client status sshd
       register: verify_f2b
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Read the fail2ban ban increment setting
+      ansible.builtin.command:
+        cmd: fail2ban-client get sshd bantime.increment
+      register: verify_f2b_incr
       changed_when: false
       failed_when: false
       check_mode: false
@@ -196,6 +206,7 @@
           {{ ['sudo', 'wget', 'git', 'curl', 'ca-certificates', 'openssh-server', 'ufw',
               'mtr', 'unattended-upgrades', 'fail2ban', 'docker-ce', 'docker-ce-cli',
               'containerd.io', 'docker-compose-plugin']
+             + (['needrestart'] if vs.needrestart_enabled | bool else [])
              + (['chrony'] if vs.base_time_sync | bool else [])
              + (['zram-tools'] if not (vs.is_container | bool) else [])
              + (['auditd'] if vs.harden_auditd | bool and not (vs.is_container | bool) else []) }}
@@ -276,8 +287,20 @@
             {'name': 'fail2ban sshd jail is active',
              'ok': verify_f2b.rc | default(1) == 0},
             {'name': 'fail2ban jail configuration is in place',
-             'ok': ex['/etc/fail2ban/jail.d/zz-ansible.local']}
+             'ok': ex['/etc/fail2ban/jail.d/zz-ansible.local'] and ex['/etc/fail2ban/fail2ban.d/zz-ansible.local']}
+          ]
+          + ([{'name': 'fail2ban bans repeat offenders for longer and longer',
+               'ok': (verify_f2b_incr.stdout | default('') | trim) == 'true'}]
+             if vs.fail2ban_bantime_increment | bool else []) }}
+
+    - name: Check needrestart
+      ansible.builtin.set_fact:
+        verify_checks: >-
+          {{ verify_checks + [
+            {'name': 'needrestart is configured to restart services after updates',
+             'ok': ex['/etc/needrestart/conf.d/zz-ansible.conf']}
           ] }}
+      when: vs.needrestart_enabled | bool
 
     - name: Check updates, time and journal
       ansible.builtin.set_fact:

@@ -18,6 +18,21 @@ fail2ban_ignore_ips: []
 # fail2ban_maxretry: 5
 # fail2ban_findtime: 10m
 # fail2ban_bantime: 1h
+# SSH-фильтр: normal (только неудачные входы) или aggressive (ещё и сканеры,
+# которые подключаются и обрываются, плохие баннеры, повторные обрывы до входа).
+# fail2ban_sshd_mode: aggressive
+# Повторные нарушители: каждый следующий бан вдвое дольше предыдущего (1ч, 2ч, 4ч...)
+# до fail2ban_bantime_maxtime; история банов хранится fail2ban_dbpurgeage (не меньше maxtime).
+# fail2ban_bantime_increment: true
+# fail2ban_bantime_maxtime: 4w
+# fail2ban_dbpurgeage: 5w
+
+# needrestart: после обновлений перезапускает службы, которые используют старые
+# библиотеки (a = автоматически, l = только показать, i = спросить).
+# needrestart_enabled: true
+# needrestart_mode: a
+# Службы, которые никогда не перезапускаются автоматически (перезапуск Docker может остановить контейнеры).
+# needrestart_skip_services: [docker, containerd]
 
 # Дополнительные порты. "from" ограничивает источник, "proto" — tcp (по умолчанию) или udp.
 firewall_allowed_ports: []

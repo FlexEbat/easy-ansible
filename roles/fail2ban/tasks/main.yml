@@ -22,12 +22,30 @@
       bantime = {{ fail2ban_bantime }}
       findtime = {{ fail2ban_findtime }}
       maxretry = {{ fail2ban_maxretry }}
+      {% if fail2ban_bantime_increment | bool %}
+      bantime.increment = true
+      bantime.factor = 1
+      bantime.maxtime = {{ fail2ban_bantime_maxtime }}
+      {% endif %}
 
       [sshd]
       enabled = true
       port = {{ ssh_port }}
       backend = systemd
+      mode = {{ fail2ban_sshd_mode }}
   notify: Reload fail2ban
+
+- name: Keep the ban history long enough for growing bans
+  ansible.builtin.copy:
+    dest: "{{ fail2ban_config_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible
+      [Definition]
+      dbpurgeage = {{ fail2ban_dbpurgeage }}
+  notify: Restart fail2ban
 
 - name: Ensure fail2ban is enabled and running
   ansible.builtin.systemd_service:

@@ -82,11 +82,26 @@
   ansible.builtin.apt:
     name: >-
       {{ base_packages
-         + (base_packages_time_sync if base_time_sync | bool else []) }}
+         + (base_packages_time_sync if base_time_sync | bool else [])
+         + (['needrestart'] if needrestart_enabled | bool else []) }}
     state: present
     dpkg_options: "force-confdef,force-confold"
   environment:
     DEBIAN_FRONTEND: noninteractive
+
+- name: Configure needrestart
+  ansible.builtin.copy:
+    dest: "{{ needrestart_config }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible
+      $nrconf{restart} = '{{ needrestart_mode }}';
+      {% for service in needrestart_skip_services %}
+      $nrconf{override_rc}{qr(^{{ service }})} = 0;
+      {% endfor %}
+  when: needrestart_enabled | bool
 
 # ---------------------------------------------------------------------------
 # Automatic security updates

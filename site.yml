@@ -125,6 +125,9 @@
             'fail2ban_findtime': fail2ban_findtime,
             'fail2ban_bantime': fail2ban_bantime,
             'fail2ban_ignore_ips': fail2ban_ignore_ips,
+            'fail2ban_sshd_mode': fail2ban_sshd_mode,
+            'fail2ban_bantime_increment': fail2ban_bantime_increment | bool,
+            'needrestart_enabled': needrestart_enabled | bool,
             'auto_updates_enabled': auto_updates_enabled | bool,
             'auto_reboot': auto_reboot | bool,
             'base_time_sync': base_time_sync | bool,
@@ -161,7 +164,7 @@
           - "OS:               {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
           - "Admin user:       {{ admin_user }} (sudo group: {{ sudo_group }}, NOPASSWD: {{ admin_user_sudo_nopasswd }})"
           - "SSH:              port {{ ssh_port }}, hardening {{ ssh_harden }} (password login: {{ ssh_password_auth }})"
-          - "Firewall:         ufw, fail2ban on ssh (maxretry {{ fail2ban_maxretry }}, bantime {{ fail2ban_bantime }})"
+          - "Firewall:         ufw, fail2ban on ssh (maxretry {{ fail2ban_maxretry }}, bantime {{ fail2ban_bantime }}, growing: {{ fail2ban_bantime_increment }})"
           - "Extra open ports: {{ firewall_allowed_specs | join(', ') if firewall_allowed_specs | length > 0 else 'none' }}"
           - "Auto updates:     {{ auto_updates_enabled }} (auto reboot: {{ auto_reboot }})"
           - "IPv6 disabled:    {{ disable_ipv6 }}"

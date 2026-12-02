@@ -21,7 +21,10 @@ jobs:
           python3 -m venv ~/venv
           ~/venv/bin/pip install ansible==14.6.0
       - name: Syntax check
-        run: ~/venv/bin/ansible-playbook -i localhost, -c local site.yml --syntax-check
+        run: |
+          for playbook in site.yml verify.yml rollback.yml; do
+            ~/venv/bin/ansible-playbook -i localhost, -c local "$playbook" --syntax-check
+          done
       - name: Pre-flight checks only
         run: >-
           sudo -E ~/venv/bin/ansible-playbook -i localhost, -c local site.yml
@@ -87,6 +90,33 @@ jobs:
             if ! grep -qF "[FAIL] $check" negative.log; then
               echo "::error::verify.yml did not report: $check"
               cat negative.log
+              exit 1
+            fi
+          done
+      # rollback.yml must really remove what site.yml created. The runner is
+      # thrown away afterwards, so it is safe to purge packages here.
+      - name: Rollback test (rollback.yml must remove what site.yml created)
+        run: |
+          sudo -E ~/venv/bin/ansible-playbook -i localhost, -c local rollback.yml \
+            -e rollback_confirm=yes --tags ufw,fail2ban,needrestart,sysctl,zram,docker
+          for f in /etc/fail2ban/jail.d/zz-ansible.local /etc/fail2ban/fail2ban.d/zz-ansible.local \
+                   /etc/needrestart/conf.d/zz-ansible.conf /etc/sysctl.d/99-bbr.conf \
+                   /etc/sysctl.d/99-hardening.conf /etc/sysctl.d/99-disable-ipv6.conf \
+                   /etc/docker/daemon.json; do
+            if [ -e "$f" ]; then
+              echo "::error::rollback.yml left $f behind"
+              exit 1
+            fi
+          done
+          if sudo ufw status | grep -q "Status: active"; then
+            echo "::error::rollback.yml left UFW active"
+            exit 1
+          fi
+          sudo -E ~/venv/bin/ansible-playbook -i localhost, -c local rollback.yml \
+            -e rollback_confirm=yes -e rollback_purge_packages=true --tags fail2ban,needrestart,docker
+          for package in fail2ban needrestart docker-ce; do
+            if dpkg -s "$package" > /dev/null 2>&1; then
+              echo "::error::rollback.yml did not purge $package"
               exit 1
             fi
           done
