@@ -61,7 +61,9 @@ jobs:
           python3 -m venv ~/venv
           ~/venv/bin/pip install ansible==14.6.0
       - name: Switch the firewall role on (it is commented out in site.yml)
-        run: sed -i 's/^    # - {role: firewall/    - {role: firewall/' site.yml && grep -n "role: firewall" site.yml
+        run: |
+          sed -i 's/^    # - {role: firewall/    - {role: firewall/' site.yml
+          grep -n "role: firewall" site.yml
       - name: First run
         run: |
           set -o pipefail
@@ -162,7 +164,9 @@ jobs:
             target-image ${{ matrix.init }}
           docker exec target sh -c 'for i in $(seq 30); do systemctl is-system-running 2>/dev/null | grep -Eq "running|degraded" && exit 0; sleep 1; done; exit 0'
       - name: Switch the firewall role on (it is commented out in site.yml)
-        run: sed -i 's/^    # - {role: firewall/    - {role: firewall/' site.yml && grep -n "role: firewall" site.yml
+        run: |
+          sed -i 's/^    # - {role: firewall/    - {role: firewall/' site.yml
+          grep -n "role: firewall" site.yml
       - name: First run
         run: |
           set -o pipefail
