@@ -290,7 +290,7 @@
              'ok': ex['/etc/fail2ban/jail.d/zz-ansible.local'] and ex['/etc/fail2ban/fail2ban.d/zz-ansible.local']}
           ]
           + ([{'name': 'fail2ban bans repeat offenders for longer and longer',
-               'ok': (verify_f2b_incr.stdout | default('') | trim) == 'true'}]
+               'ok': (verify_f2b_incr.stdout | default('') | trim | lower) == 'true'}]
              if vs.fail2ban_bantime_increment | bool else []) }}
 
     - name: Check needrestart
