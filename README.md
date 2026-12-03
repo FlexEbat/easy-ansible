@@ -1,58 +1,100 @@
 # easy-ansible: настройка Debian-подобных дистрибутивов
 
 Ansible-плейбук, который за один запуск приводит свежий **Debian-подобный
-дистрибутив (Debian, Ubuntu)** к безопасному и удобному состоянию: обновления,
-защита SSH от перебора (fail2ban), Docker, сетевая и ядерная
-оптимизация. Подходит и для **домашнего компьютера**, и для **сервера (VPS)**;
+дистрибутив (Debian 13+, Ubuntu 24.04+)** к безопасному и удобному состоянию:
+обновления, защита SSH от перебора (fail2ban), Docker, сетевая и ядерная
+оптимизация. Подходит и для домашнего компьютера, и для сервера (VPS);
 запускается на самой машине или удалённо.
 
 - [Что делает](#что-делает)
+- [Как это устроено](#как-это-устроено)
 - [Перед запуском](#перед-запуском)
 - [Запуск](#запуск)
 - [Запуск на домашнем компьютере](#запуск-на-домашнем-компьютере-или-домашнем-сервере)
 - [Запуск на сервере (VPS)](#запуск-на-сервере-vps)
 - [Повторный запуск и изменение настроек](#повторный-запуск-и-изменение-настроек)
+- [Переменные](#переменные)
+- [Что именно настраивается](#что-именно-настраивается)
+- [SSH](#ssh)
+- [Дополнительная защита](#дополнительная-защита-всё-выключено-по-умолчанию)
+- [Предполётные проверки](#предполётные-проверки-preflight)
+- [Теги](#теги)
 - [Проверка результата](#проверка-результата)
-- [Переменные](#переменные) и [что именно настраивается](#что-именно-настраивается)
+- [Откат изменений](#откат-изменений)
 - [Если что-то пошло не так](#если-что-то-пошло-не-так)
 - [Безопасность и ограничения](#безопасность-и-ограничения)
+- [Структура проекта](#структура-проекта)
 
 ## Что делает
 
-1. Проверяет ОС и обновляет все пакеты (`apt dist-upgrade`).
-2. Ставит нужные программы: `sudo`, `curl`, `wget`, `git`, `mtr`,
-   `chrony`, `zram-tools`, `fail2ban`, `needrestart` и официальный `Docker CE`; включает автообновления.
-3. Firewall (UFW) по умолчанию **выключен**: плейбук его не трогает. Чтобы
-   включить, раскомментируйте `firewall_enabled: true` в `vars.yml`: тогда входящие
-   закрываются, открываются SSH и порты из `firewall_allowed_ports`.
+1. Проверяет ОС и до любых изменений прогоняет предполётные проверки.
+2. Обновляет все пакеты (`apt dist-upgrade`) и ставит нужное: `sudo`, `curl`,
+   `wget`, `git`, `mtr`, `chrony`, `zram-tools`, `fail2ban`, `needrestart` и
+   официальный Docker CE. Включает автообновления.
+3. Проверяет, что `admin_user` состоит в группе `sudo`. Если пользователя нет,
+   создаёт его (с паролем и/или SSH-ключами, если они заданы).
 4. Включает fail2ban для SSH (jail `sshd`): адрес, с которого несколько раз
-   подряд не удалось войти, банится на время. Ваши адреса можно внести в исключения.
-5. Включает BBR, защитные сетевые sysctl, zram-swap, лимит журнала `journald`;
-   IPv6 по умолчанию отключается (можно оставить).
-6. Проверяет `admin_user` в группе `sudo`; если пользователя нет — создаёт
-   его (с паролем и/или SSH-ключами, если они заданы).
-7. Конфигурацию sshd плейбук по умолчанию **не меняет**. Закрыть вход по
-   паролю, сменить порт и т. п. можно настройками `ssh_*` в `vars.yml`: роль `ssh`
-   действует только на то, что вы там раскомментируете.
-8. Сообщает, нужна ли перезагрузка, и сохраняет итоги в
-   `/etc/ansible-setup-summary.json`; `verify.yml` проверяет результат.
+   подряд не удалось войти, банится на время. Свои адреса можно внести в
+   исключения.
+5. Включает BBR, защитные сетевые sysctl, zram-swap и лимит журнала
+   `journald`. IPv6 по умолчанию отключается (можно оставить).
+6. Firewall (UFW) по умолчанию **выключен**: плейбук его не трогает. Чтобы
+   включить, задайте `firewall_enabled: true` в `vars.yml`: входящие закроются,
+   откроются SSH и порты из `firewall_allowed_ports`.
+7. Конфигурацию sshd по умолчанию **не меняет**. Закрыть вход по паролю,
+   сменить порт и т. п. можно настройками `ssh_*` в `vars.yml`.
+8. По желанию включает дополнительную защиту (sudo, политика паролей, auditd,
+   AppArmor и др.; по умолчанию всё выключено).
+9. Сообщает, нужна ли перезагрузка, и сохраняет итоги в
+   `/etc/ansible-setup-summary.json`; `verify.yml` сверяет систему с ними.
 
-Повторный запуск безопасен: плейбук идемпотентен, повторный прогон ничего
-не меняет, если настройки не менялись (кроме установки новых обновлений пакетов).
+Повторный запуск безопасен: плейбук идемпотентен и при неизменных настройках
+ничего не меняет (кроме установки новых обновлений пакетов).
+
+## Как это устроено
+
+`site.yml` выполняется на всех хостах из inventory с правами root (`become`),
+значения берутся из `vars.yml`. Любая ошибка сразу останавливает весь запуск.
+
+1. **Предварительные задачи:** проверка ОС, `admin_user`, формата
+   `firewall_allowed_ports`, затем роль `preflight` (см.
+   «[Предполётные проверки](#предполётные-проверки-preflight)»). С
+   `-e preflight_only=true` на этом всё заканчивается.
+2. **Роли по порядку:**
+
+   | Роль | Что делает |
+   |---|---|
+   | `base` | отключает LLMNR/mDNS, лимит `journald`, обновление и пакеты, needrestart, unattended-upgrades, chrony |
+   | `admin_user` | группа sudo, создание пользователя, ключи, беспарольный sudo |
+   | `hardening` | дополнительная защита (всё выключено по умолчанию) |
+   | `ssh` | drop-in для sshd, порт; по умолчанию ничего не делает |
+   | `firewall` | UFW; только при `firewall_enabled: true` |
+   | `kernel` | BBR, IPv6, sysctl hardening, GRUB, zram |
+   | `fail2ban` | jail `sshd` |
+   | `docker` | Docker CE, `daemon.json`, группа `docker`, очистка |
+
+3. **Завершение:** применяются отложенные handlers (перезагрузка служб), при
+   смене порта SSH проверяется, что sshd слушает новый порт (и по желанию
+   закрывается старое правило), записывается `/etc/ansible-setup-summary.json`,
+   печатается сводка и предупреждение о перезагрузке, если она нужна.
+
+Настройки лежат в трёх местах, по возрастанию приоритета: `roles/*/defaults`
+(значения роли), `group_vars/all.yml` (общее для нескольких ролей) и `vars.yml`
+(ваши значения). Всё, что задано в `vars.yml`, перебивает значения из
+`group_vars` и inventory. Ключ `-e` перебивает всё.
 
 ## Перед запуском
 
-1. **Доступ к консоли.** Для сервера — панель VPS/IPMI, для домашней машины —
-   монитор или второй терминал. Если вы включите роль `firewall`, ошибка в портах
-   может закрыть доступ по сети.
-2. **Первый запуск долгий:** сначала обновляются все пакеты, ставится Docker.
-   Не прерывайте его; после завершения при необходимости перезагрузитесь.
-3. **Настройки.** Откройте `vars.yml` и раскомментируйте то, что нужно: файл
-   подключается к плейбуку автоматически, и используется всё, что в нём указано,
-   ключи `-e` при запуске не нужны. Все переменные описаны там же и в разделе
-   «Переменные». Без правок используются значения по умолчанию; пользователь
-   (`admin_user`) по умолчанию тот, под кем вы запускаете плейбук. Не храните
-   секреты (хэш пароля) в публичном репозитории.
+1. **Доступ к консоли.** Для сервера это панель VPS или IPMI, для домашней
+   машины монитор или второй терминал. Если включить роль `firewall`, ошибка в
+   портах может закрыть доступ по сети.
+2. **Первый запуск долгий:** обновляются все пакеты, ставится Docker. Не
+   прерывайте его; после завершения при необходимости перезагрузитесь.
+3. **Настройки.** Откройте `vars.yml` и раскомментируйте нужное. Файл
+   подключается к плейбуку автоматически, ключи `-e` не нужны. Без правок
+   работают значения по умолчанию; `admin_user` по умолчанию совпадает с
+   пользователем, под которым вы запускаете плейбук. Не храните секреты (хэш
+   пароля) в публичном репозитории.
 4. **Ansible.** Нужен пакет `ansible` (в нём уже есть коллекции `ansible.posix`
    и `community.general`):
 
@@ -73,47 +115,30 @@ ansible-playbook site.yml
 ```
 
 Больше ничего указывать не нужно: список машин берётся из `inventory.ini`
-(`ansible.cfg`), настройки из `vars.yml`, а пароль `sudo` плейбук спросит сам
-(`BECOME password:`; для root или `NOPASSWD` просто нажмите Enter).
+(см. `ansible.cfg`), настройки из `vars.yml`, а пароль `sudo` плейбук спросит
+сам (`BECOME password:`; для root или `NOPASSWD` просто нажмите Enter).
 
 | Команда | Что делает |
 |---|---|
 | `ansible-playbook site.yml` | обычный запуск с настройками из `vars.yml` |
 | `ansible-playbook site.yml -e preflight_only=true` | только предполётные проверки, ничего не меняется |
-| `ansible-playbook site.yml --tags fail2ban,kernel` | только часть плейбука (см. «Теги») |
+| `ansible-playbook site.yml --tags fail2ban,kernel` | только часть плейбука (см. «[Теги](#теги)») |
 | `ansible-playbook site.yml --check` | пробный прогон без изменений |
 | `ansible-playbook verify.yml` | проверить результат |
-| `ansible-playbook rollback.yml -e rollback_confirm=yes --tags fail2ban` | откатить часть настроек (см. «Откат изменений») |
-
-Чтобы закрыть вход по паролю и root-вход в SSH, задайте в `vars.yml` `ssh_harden: true`, `ssh_password_auth: false`,
-`ssh_permit_root_login: "no"` (сначала проверьте вход по ключу!).
+| `ansible-playbook rollback.yml -e rollback_confirm=yes --tags fail2ban` | откатить часть настроек (см. «[Откат изменений](#откат-изменений)») |
 
 ## Запуск на домашнем компьютере или домашнем сервере
 
-Подходит для ноутбука/десктопа/мини-ПК с Debian или Ubuntu, запускается **прямо
-на этой машине** под вашим пользователем с `sudo`.
+Подходит для ноутбука, десктопа или мини-ПК с Debian/Ubuntu. Плейбук
+запускается **прямо на этой машине** под вашим пользователем с `sudo`: шаги те
+же, что в разделе «Запуск», плюс `ansible-playbook verify.yml` в конце.
 
-```bash
-# 1. Ansible и git
-sudo apt-get update && sudo apt-get install -y ansible git
-
-# 2. код
-git clone https://github.com/FlexEbat/easy-ansible.git
-cd easy-ansible
-
-# 3. настройки (по желанию: vars.yml), затем запуск
-ansible-playbook site.yml
-
-# 4. проверка
-ansible-playbook verify.yml
-```
-
-Для дома разумно в `vars.yml` задать:
+Для дома разумно задать в `vars.yml`:
 
 | Что | Переменная |
 |---|---|
 | ваша домашняя сеть, чтобы fail2ban её не банил | `fail2ban_ignore_ips: [192.168.1.0/24]` |
-| порты, к которым подключаются из дома (например, Samba), нужен `firewall_enabled: true` | `firewall_allowed_ports: [{port: 445, proto: tcp, from: 192.168.1.0/24}]` |
+| порты, к которым подключаются из дома (например, Samba); нужен `firewall_enabled: true` | `firewall_allowed_ports: [{port: 445, proto: tcp, from: 192.168.1.0/24}]` |
 | оставить IPv6, если он нужен сети | `disable_ipv6: false` |
 | порты Docker только на localhost | `docker_default_bind_ip: 127.0.0.1` |
 
@@ -122,16 +147,15 @@ ansible-playbook verify.yml
 - **Firewall закроет входящие подключения из локальной сети** (Samba, Plex,
   Syncthing, KDE Connect и т. п.). Откройте нужное в `firewall_allowed_ports`;
   для ограничения источника есть поле `from`.
-- **mDNS/LLMNR в `systemd-resolved` отключаются.** Обнаружение `*.local` через
-  resolved перестанет работать (Avahi это не затрагивает).
-- **Docker обходит firewall:** `docker_default_bind_ip: 127.0.0.1` делает порты
-  контейнеров доступными только самой машине; наружу публикуйте явно
-  (`"192.168.1.10:8080:80"` в compose).
+- **mDNS и LLMNR в `systemd-resolved` отключаются.** Обнаружение `*.local`
+  через resolved перестанет работать (Avahi это не затрагивает).
+- **Docker обходит firewall** (подробнее в «[Безопасность и
+  ограничения](#безопасность-и-ограничения)»).
 - **Перезагрузитесь после первого запуска**, если в итогах
   `Reboot required: True`: новое ядро и отключение IPv6 вступают в силу только
   после этого.
 - **`verify.yml` на десктопе может показать FAIL «unexpected external TCP
-  listeners»** — это значит, что какая-то служба слушает на всех интерфейсах
+  listeners».** Это значит, что какая-то служба слушает на всех интерфейсах
   (`sudo ss -ltnp` покажет, какая). Закройте её или откройте порт осознанно.
 
 ## Запуск на сервере (VPS)
@@ -149,8 +173,7 @@ apt-get update && apt-get install -y ansible git
 git clone https://github.com/FlexEbat/easy-ansible.git
 cd easy-ansible
 
-# 3. настройки
-# отредактируйте vars.yml: admin_user, ключ, порты
+# 3. настройки: отредактируйте vars.yml (admin_user, ключ, порты), затем запуск
 ansible-playbook site.yml
 
 # 4. проверка
@@ -166,6 +189,7 @@ admin_user_authorized_keys:
   - ssh-ed25519 AAAA... me@laptop     # ваш публичный ключ
 admin_user_sudo_nopasswd: true        # пользователь входит по ключу, пароля у него нет
 fail2ban_ignore_ips: [203.0.113.10]   # ваш адрес для управления
+firewall_enabled: true                # firewall выключен по умолчанию
 firewall_allowed_ports:
   - {port: 80}
   - {port: 443}
@@ -174,18 +198,18 @@ docker_default_bind_ip: 127.0.0.1
 
 Если вы дали ключ новому пользователю, включите ему `sudo` без пароля
 (`admin_user_sudo_nopasswd: true`): у учётки, которая входит по ключу, пароля
-нет. Без ключа задайте хэш пароля (`admin_user_password_hash`); если не задать
+нет. Без ключа задайте хэш пароля (`admin_user_password_hash`). Если не задать
 ни ключ, ни пароль, предполётная проверка остановит запуск, а при
 `preflight_allow_locked_admin: true` пользователь создаётся **заблокированным**.
 
-**Закройте вход по паролю** (второй запуск). Сначала проверьте вход по ключу в
+**Закройте вход по паролю** вторым запуском. Сначала проверьте вход по ключу в
 **новой** терминальной сессии, текущую не закрывайте:
 
 ```bash
 ssh admin@203.0.113.10        # должно пустить по ключу, без пароля
 ```
 
-Затем в `vars.yml` задайте
+Затем задайте в `vars.yml`
 
 ```yaml
 ssh_harden: true
@@ -193,11 +217,10 @@ ssh_password_auth: false
 ssh_permit_root_login: "no"
 ```
 
-и запустите `ansible-playbook site.yml` ещё раз.
-
-Плейбук откажется отключать пароли, если у `admin_user` нет ключей в
-`authorized_keys`. Настройка применяется через `reload`, текущие сессии не
-разрываются. Подробности — в разделе «SSH».
+и запустите `ansible-playbook site.yml` ещё раз. Плейбук откажется отключать
+пароли, если у `admin_user` нет ключей в `authorized_keys`. Настройка
+применяется через `reload`, текущие сессии не разрываются. Подробности в
+разделе «[SSH](#ssh)».
 
 ### Вариант Б. Удалённо, с ноутбука
 
@@ -226,11 +249,12 @@ ansible-playbook -i prod.ini verify.yml
 - **Используйте свой `prod.ini`, а не `inventory.ini`.** В `inventory.ini` есть
   группа `[local]`, а в плейбуке `hosts: all`: запуск с ним настроил бы заодно и
   ваш ноутбук.
-- Пароль `sudo` для `ansible_user` плейбук спросит сам (при `NOPASSWD` нажмите Enter).
-- Закрыть вход по паролю: задайте в `vars.yml`
-  `ssh_harden`, `ssh_password_auth: false`, `ssh_permit_root_login: "no"` в `vars.yml`.
-- Дополнительно проверьте firewall **у хостера** (облачные security groups):
-  порты должны быть открыты и там.
+- Пароль `sudo` для `ansible_user` плейбук спросит сам (при `NOPASSWD` нажмите
+  Enter).
+- Закрывать вход по паролю нужно так же, как в варианте А: настройки `ssh_*` в
+  `vars.yml`.
+- Дополнительно откройте порты в firewall **у хостера** (облачные security
+  groups): иначе трафик не дойдёт, как бы ни был настроен UFW.
 
 ## Повторный запуск и изменение настроек
 
@@ -247,8 +271,6 @@ ansible-playbook -i prod.ini verify.yml
 | не ставить `chrony` | `base_time_sync: false` |
 | посмотреть, что получилось | `ansible-playbook verify.yml` и `cat /etc/ansible-setup-summary.json` |
 
-Полный список переменных — в разделе «Переменные».
-
 ### Тест в LXC-контейнере
 
 Для отладки плейбука (не для реальной защиты):
@@ -262,114 +284,86 @@ lxc exec linux-lab -- bash -lc 'cd /root/easy-ansible && ansible-playbook verify
 В контейнере kernel-настройки (BBR, sysctl, zram, параметры загрузки) только
 записываются, но не применяются: ядром управляет хост.
 
-## Проверка результата
-
-Проверка выполняется в CI (`.github/workflows/idempotency.yml`): плейбук
-запускается дважды на чистом раннере Ubuntu 24.04 и в контейнерах Debian 13 и
-Ubuntu 24.04, второй запуск не должен ничего менять, затем `verify.yml`
-сверяет результат. Дополнительно в CI есть линтеры (`yamllint`, `ansible-lint`),
-негативный тест (специально ломаются fail2ban и UFW, `verify.yml` обязан это
-заметить) и еженедельный запуск по расписанию.
-
-### Итоги запуска
-
-После запуска на сервере есть файл `/etc/ansible-setup-summary.json`:
-
-```json
-{
-  "admin_home": "/home/labadmin",
-  "admin_user": "labadmin",
-  "auto_updates_enabled": true,
-  "fail2ban_bantime": "1h",
-  "distribution": "Debian",
-  "distribution_version": "13.7",
-  "docker_add_admin_to_group": true,
-  "firewall_allowed_ports": ["80/tcp", "443/tcp"],
-  "os_family": "Debian",
-  "reboot_required": false,
-  "ssh_harden": false,
-  "sudo_group": "sudo"
-}
-```
-
-(показана часть полей). Порты записываются как `порт/протокол`. Плейбук также
-печатает основные значения в задаче `Show setup summary`. `verify.yml`
-сверяет систему именно с этим файлом.
-
-### Плейбук verify.yml
-
-`verify.yml` только читает систему (ничего не настраивает) и проверяет:
-
-- установленные пакеты;
-- SSH: `sshd` слушает порт `ssh_port` (по умолчанию 22); при `ssh_harden=true`
-  проверяются `PasswordAuthentication` и `PermitRootLogin` из настроек
-  плейбука; при `ssh_harden_extra` и `ssh_modern_crypto` — их значения в
-  `sshd -T`;
-- firewall (только если UFW установлен, то есть включён `firewall_enabled`): UFW active, политика по умолчанию, порт SSH разрешён (`LIMIT` при
-  `firewall_ssh_rate_limit`), `firewall_allowed_ports` вместе с протоколом;
-- fail2ban: служба запущена, jail `sshd` активен, конфигурация на месте;
-- автообновления, `chrony`, лимит `journald`;
-- конфиги BBR, IPv6 и sysctl hardening (runtime-значения — на не-контейнере),
-  конфиг zram и активная служба (на не-контейнере);
-- Docker CE: служба, ответ daemon, `daemon.json`, членство в группе `docker`;
-- членство в группе `sudo`; наличие или отсутствие файла sudoers в
-  соответствии с `admin_user_sudo_nopasswd`;
-- отсутствие неожиданных внешних TCP-listener'ов: разрешены только порт SSH,
-  loopback и `firewall_allowed_ports`;
-- файлы включённых пунктов дополнительной защиты;
-- необходимость перезагрузки.
-
-Запуск:
-
-```bash
-ansible-playbook verify.yml
-```
-
-Каждая проверка печатается как `[PASS]` или `[FAIL]`; если есть хотя бы один
-`[FAIL]`, плейбук завершается с ошибкой.
-
 ## Переменные
 
-Свои значения хранятся в `vars.yml`: файл подключается к `site.yml`
-автоматически, ключи `-e` не нужны.
+Свои значения хранятся в `vars.yml`, там же есть комментарии к каждой.
+Общие переменные (`admin_user*`, `firewall_*`, основные `ssh_*`, определение
+ОС) лежат в `group_vars/all.yml`, всё, что относится к одной роли, в
+`roles/<роль>/defaults/main.yml`. Любую переменную можно переопределить в
+`vars.yml` или через `-e`.
 
-Общие переменные (`admin_user*`, `firewall_allowed_ports`, определение ОС)
-лежат в `group_vars/all.yml`. Всё, что относится к одной роли, — в
-`roles/<роль>/defaults/main.yml`; любую переменную можно переопределить в
-`group_vars`, inventory или через `-e`.
+### Пользователь и SSH
 
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
-| `admin_user` | `ansible_user` | пользователь, которого проверяем/добавляем в группу sudo |
+| `admin_user` | `ansible_user` | пользователь, которого проверяем/создаём и добавляем в группу sudo |
 | `admin_user_password_hash` | `""` | хэш пароля для **нового** пользователя (`mkpasswd --method=sha-512`); пароль существующего не меняется |
 | `admin_user_authorized_keys` | `[]` | публичные SSH-ключи пользователя |
-| `admin_user_sudo_nopasswd` | `false` | беспарольный sudo (включайте только для key-only аккаунта) |
+| `admin_user_sudo_nopasswd` | `false` | беспарольный sudo (включайте только для аккаунта с входом по ключу) |
+| `ssh_port` | `22` | порт SSH |
 | `ssh_harden` | `false` | включить drop-in `00-ansible-hardening.conf` для sshd |
 | `ssh_password_auth` | `true` | вход по паролю (при `ssh_harden`); `false` = только ключи |
 | `ssh_permit_root_login` | `prohibit-password` | `no` / `prohibit-password` / `yes` |
+| `ssh_harden_extra` | `false` | таймауты и ограничения сессий (см. «[SSH](#ssh)») |
+| `ssh_modern_crypto` | `false` | убрать слабые алгоритмы из списков по умолчанию |
+| `ssh_allow_users` / `ssh_allow_groups` | `[]` / `[]` | кому разрешён вход (пусто = всем) |
+| `ssh_login_grace_time`, `ssh_client_alive_interval`, `ssh_client_alive_count_max`, `ssh_max_sessions`, `ssh_allow_tcp_forwarding`, `ssh_allow_agent_forwarding` | `30`, `300`, `2`, `10`, `true`, `false` | значения для `ssh_harden_extra` |
+
+### Firewall и fail2ban
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `firewall_enabled` | `false` | включить роль `firewall` (UFW) |
 | `firewall_allowed_ports` | `[]` | дополнительные порты (`port`, `proto`, `from`) |
 | `firewall_ssh_rate_limit` | `true` | `limit` вместо `allow` для порта SSH в UFW |
+| `firewall_close_old_ssh_port` | `false` | после смены порта убрать правило для 22 (после проверки нового) |
+| `fail2ban_ignore_ips` | `[]` | IP и подсети, которые fail2ban никогда не заблокирует (loopback игнорируется всегда) |
+| `fail2ban_maxretry` / `fail2ban_findtime` / `fail2ban_bantime` | `5` / `10m` / `1h` | бан после стольких неудачных входов за указанное время, на указанный срок |
+| `fail2ban_sshd_mode` | `aggressive` | `normal`: только неудачные входы; `aggressive`: ещё и сканеры, плохие баннеры, повторные обрывы до входа |
+| `fail2ban_bantime_increment` / `fail2ban_bantime_maxtime` | `true` / `4w` | каждый следующий бан того же адреса вдвое дольше (1 ч, 2 ч, 4 ч...) до максимума |
+| `fail2ban_dbpurgeage` | `5w` | сколько хранится история банов (не меньше `fail2ban_bantime_maxtime`, иначе счётчик сбрасывается) |
+
+### Система, ядро и обновления
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `base_upgrade_packages` | `true` | обновлять все пакеты при каждом запуске; для повторяемых тестов отключают |
 | `auto_updates_enabled` | `true` | unattended-upgrades |
 | `auto_reboot` / `auto_reboot_time` | `false` / `04:00` | автоперезагрузка после обновлений |
+| `needrestart_enabled` / `needrestart_mode` | `true` / `a` | перезапуск служб после обновлений: `a` автоматически, `l` только показать, `i` спросить |
+| `needrestart_skip_services` | `[docker, containerd]` | службы, которые не перезапускаются автоматически (перезапуск Docker может остановить контейнеры) |
 | `base_time_sync` | `true` | установить и включить `chrony` (не в контейнерах) |
-| `base_journald_max_use` | `500M` | `SystemMaxUse` для journald; пустая строка — не трогать |
+| `base_journald_max_use` | `500M` | `SystemMaxUse` для journald; пустая строка: не трогать |
 | `disable_ipv6` | `true` | отключить IPv6; `false` убирает конфиги (эффект после перезагрузки) |
 | `kernel_rp_filter` | `2` | `rp_filter`: 2 loose (безопасно с VPN/Docker), 1 strict, 0 off |
 | `kernel_log_martians` | `0` | логировать martian-пакеты |
 | `zram_percent` / `zram_algorithm` / `zram_priority` | `50` / `zstd` / `100` | параметры zram |
-| `fail2ban_ignore_ips` | `[]` | IP и подсети, которые fail2ban никогда не заблокирует (loopback игнорируется всегда) |
-| `fail2ban_maxretry` / `fail2ban_findtime` / `fail2ban_bantime` | `5` / `10m` / `1h` | бан после стольких неудачных входов за указанное время, на указанный срок |
-| `fail2ban_sshd_mode` | `aggressive` | `normal`: только неудачные входы; `aggressive`: ещё и сканеры, плохие баннеры, повторные обрывы до входа |
-| `fail2ban_bantime_increment` / `fail2ban_bantime_maxtime` | `true` / `4w` | каждый следующий бан того же адреса вдвое дольше (1ч, 2ч, 4ч...) до максимума |
-| `fail2ban_dbpurgeage` | `5w` | сколько хранится история банов (не меньше `fail2ban_bantime_maxtime`, иначе счётчик сбрасывается) |
-| `needrestart_enabled` / `needrestart_mode` | `true` / `a` | перезапуск служб после обновлений: `a` автоматически, `l` только показать, `i` спросить |
-| `needrestart_skip_services` | `[docker, containerd]` | службы, которые не перезапускаются автоматически (перезапуск Docker может остановить контейнеры) |
-| `docker_service_enabled` | `true` | включает/выключает Docker |
-| `docker_add_admin_to_group` | `true` | добавить `admin_user` в группу `docker` |
+
+### Docker
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `docker_service_enabled` | `true` | включает/выключает службу Docker |
+| `docker_add_admin_to_group` | `true` | добавить `admin_user` в группу `docker` (равносильно root, обходит лог sudo и правила auditd; при `false` используйте `sudo docker`) |
 | `docker_default_bind_ip` | `""` | адрес по умолчанию для опубликованных портов; `127.0.0.1` закрывает их от интернета |
 | `docker_no_new_privileges` | `false` | `no-new-privileges` по умолчанию для всех контейнеров |
 | `docker_log_max_size` / `docker_log_max_file` | `10m` / `3` | ротация логов Docker |
-| `docker_live_restore` | `true` | не останавливать контейнеры при рестарте daemon |
+| `docker_live_restore` | `true` | не останавливать контейнеры при перезапуске daemon |
+| `docker_prune_enabled` | `false` | регулярная очистка Docker (см. «[Дополнительная защита](#дополнительная-защита-всё-выключено-по-умолчанию)») |
+| `docker_prune_until`, `docker_prune_schedule`, `docker_prune_all_images`, `docker_prune_volumes` | `168h`, `weekly`, `false`, `false` | параметры очистки |
+
+### Предполётные проверки и дополнительная защита
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `preflight_min_disk_mb` / `preflight_min_memory_mb` | `1024` / `400` | пороги предполётной проверки |
+| `preflight_check_network` | `true` | проверять доступность репозитория Docker |
+| `preflight_allow_locked_admin` | `false` | разрешить создать администратора без ключа и пароля (войти нельзя) |
+| `harden_pwquality_minlen` / `_minclass` / `_maxrepeat` | `12` / `3` / `3` | политика паролей |
+| `harden_sudo_logfile`, `harden_sudo_timestamp_timeout` | `/var/log/sudo.log`, `5` | параметры sudo-защиты |
+| `harden_blacklist_modules`, `harden_blacklist_modules_extra` | список / `[]` | модули ядра для запрета |
+| `harden_cron_allow_users` | `[]` | кому ещё разрешены cron и at |
+| `logrotate_extra_logs`, `logrotate_rotate` | `[]`, `8` | дополнительные логи и число ротаций |
 
 Пример дополнительных портов (в `vars.yml`, нужен `firewall_enabled: true`):
 
@@ -385,58 +379,130 @@ firewall_allowed_ports:
 
 ### Пакеты и автообновления
 
-- Обновляются все пакеты; используется
-  `force-confdef,force-confold`, чтобы не ломать существующие конфиги.
+- Обновляются все пакеты; используется `force-confdef,force-confold`, чтобы не
+  ломать существующие конфиги.
 - Настраивается `unattended-upgrades` (включается и выключается через
-  `auto_updates_enabled`).
+  `auto_updates_enabled`). Автоперезагрузка выключена (`auto_reboot: false`);
+  `auto_reboot: true` включает `Automatic-Reboot` в unattended-upgrades.
 - `chrony` (синхронизация времени; не в контейнерах) и лимит `journald`
   (`/etc/systemd/journald.conf.d/99-ansible.conf`).
-- Автоперезагрузка выключена по умолчанию (`auto_reboot: false`), она не
-  включается сама, а `unattended-upgrades` включён (`auto_updates_enabled: true`).
-  `auto_reboot=true` включает автоперезагрузку после обновлений
-  (`Automatic-Reboot` в unattended-upgrades).
-- В конце проверяется `/var/run/reboot-required`, результат попадает в summary и выводится
-  предупреждение.
+- В конце проверяется `/var/run/reboot-required`; результат попадает в итоги, и
+  выводится предупреждение.
 
-### Остальные переменные
+### Sudo и администратор
 
-| Переменная | По умолчанию | Описание |
-|---|---|---|
-| `base_upgrade_packages` | `true` | обновлять все пакеты при каждом запуске; для повторяемых тестов отключают |
-| `preflight_min_disk_mb` / `preflight_min_memory_mb` | `1024` / `400` | пороги предполётной проверки |
-| `preflight_check_network` | `true` | проверять доступность репозитория Docker |
-| `preflight_allow_locked_admin` | `false` | разрешить создать администратора без ключа и пароля (войти нельзя) |
-| `firewall_close_old_ssh_port` | `false` | после смены порта убрать правило для 22 (после проверки нового) |
-| `ssh_login_grace_time`, `ssh_client_alive_interval`, `ssh_client_alive_count_max`, `ssh_max_sessions`, `ssh_allow_tcp_forwarding`, `ssh_allow_agent_forwarding` | `30`, `300`, `2`, `10`, `true`, `false` | значения для `ssh_harden_extra` |
-| `harden_pwquality_minlen` / `_minclass` / `_maxrepeat` | `12` / `3` / `3` | политика паролей |
-| `harden_sudo_logfile`, `harden_sudo_timestamp_timeout` | `/var/log/sudo.log`, `5` | параметры sudo-защиты |
-| `harden_blacklist_modules`, `harden_blacklist_modules_extra` | список / `[]` | модули ядра для запрета |
-| `harden_cron_allow_users` | `[]` | кому ещё разрешены cron и at |
-| `logrotate_extra_logs`, `logrotate_rotate` | `[]`, `8` | дополнительные логи и число ротаций |
-| `docker_add_admin_to_group` | `true` | администратор в группе `docker` (равносильно root, обходит лог sudo и правила auditd; при `false` используйте `sudo docker`) |
-| `docker_prune_until`, `docker_prune_schedule`, `docker_prune_all_images`, `docker_prune_volumes` | `168h`, `weekly`, `false`, `false` | параметры очистки Docker |
+- Проверяется членство в группе `sudo`; для `admin_user=root` оно не нужно.
+- Если пользователя нет, он создаётся с домашней директорией и `/bin/bash`.
+  Без `admin_user_password_hash` и `admin_user_authorized_keys` такая учётка
+  заблокирована, и плейбук выводит предупреждение. Ключи ставятся через
+  `authorized_key`, хэш пароля применяется только при создании.
+- При `admin_user_sudo_nopasswd=true` создаётся `/etc/sudoers.d/90-<user>` с
+  `NOPASSWD:ALL`; файл проверяется `visudo -cf`. При `false` (по умолчанию)
+  этот файл удаляется.
 
-Ограничение: `ssh_allow_groups` не проверяется предполётной проверкой (членство
-администратора в группе заранее неизвестно) — убедитесь, что он в нужной группе.
+### Firewall
 
-### SSH
+Роль срабатывает только при `firewall_enabled: true`.
 
-Роль `ssh` по умолчанию ничего не меняет: всё, что описано ниже и в разделе
-«Расширенная настройка SSH», применяется только если соответствующие `ssh_*`
-заданы в `vars.yml`.
+- UFW: входящие `deny`, исходящие `allow`, маршрутизация `deny`. Порт SSH
+  (`ssh_port`, по умолчанию `22/tcp`) разрешён явно, с `limit`: не более 6 новых
+  подключений за 30 секунд с одного адреса (отключается
+  `firewall_ssh_rate_limit: false`).
+- `firewall_allowed_ports` добавляет произвольные порты; поле `from` ограничивает
+  источник.
+- Правила для опубликованных портов Docker UFW не получает: Docker обходит UFW
+  (см. «[Безопасность и ограничения](#безопасность-и-ограничения)»).
 
-По умолчанию плейбук не изменяет конфигурацию `sshd`: порт 22, вход по логину и
-паролю включён. Роль `base` гарантирует, что `openssh-server` установлен, а
-UFW открывает порт SSH (по умолчанию `22/tcp`; UFW — с `limit`: не более 6 новых подключений за
-30 секунд с одного адреса).
+### fail2ban
 
-Опционально (`ssh_harden: true` в `vars.yml`) роль `ssh` пишет drop-in
+- Роль ставит `fail2ban` и `python3-systemd` и настраивает один jail, `sshd`:
+  он читает журнал systemd, поэтому `rsyslog` и `/var/log/auth.log` не нужны.
+  SSH защищён всегда, независимо от роли `ssh`.
+- Конфигурация лежит в `/etc/fail2ban/jail.d/zz-ansible.local` (`.local` читается
+  после всех `.conf`, поэтому перекрывает значения дистрибутива): `maxretry`,
+  `findtime`, `bantime`, `ignoreip`, порт SSH и режим фильтра. Срок хранения
+  истории банов задан в `/etc/fail2ban/fail2ban.d/zz-ansible.local`.
+- Адрес банится на `fail2ban_bantime` (1 час) после `fail2ban_maxretry` (5)
+  неудачных входов за `fail2ban_findtime` (10 минут). Бан делает стандартное
+  действие дистрибутива (nftables/iptables), рядом с правилами UFW.
+- **Растущие баны:** каждый следующий бан того же адреса вдвое дольше
+  предыдущего (1 ч, 2 ч, 4 ч, ... до `fail2ban_bantime_maxtime`, по умолчанию
+  4 недели). Для этого история банов хранится `fail2ban_dbpurgeage` (5 недель).
+- **Режим `aggressive`** ловит не только неудачные входы, но и сканеры, которые
+  подключаются и обрываются, не дойдя до входа, и плохие баннеры. Если он даёт
+  ложные срабатывания (например, мониторинг, который просто проверяет порт),
+  добавьте адрес в `fail2ban_ignore_ips` или поставьте `normal`.
+- В исключения (`ignoreip`) всегда входит loopback; свои адреса и подсети
+  добавляйте в `fail2ban_ignore_ips`, чтобы опечатка в пароле не привела к бану.
+- Плейбук ждёт, пока jail `sshd` станет активным (`fail2ban-client status sshd`).
+
+### needrestart
+
+- Пакет `needrestart` (ставится ролью `base`) после обновлений находит службы,
+  которые всё ещё используют старые версии библиотек, и перезапускает их, чтобы
+  исправленные уязвимости не оставались в памяти до перезагрузки.
+- Конфигурация `/etc/needrestart/conf.d/zz-ansible.conf`: режим
+  `needrestart_mode` и `needrestart_skip_services`. Docker и containerd по
+  умолчанию не перезапускаются автоматически: это может остановить контейнеры.
+- Новое ядро и обновление `libc` по-прежнему требуют перезагрузки: needrestart её
+  не делает, а плейбук сообщает об этом в итогах.
+
+### BBR, IPv6 и sysctl hardening
+
+- Файлы `/etc/sysctl.d/*.conf` ведутся модулем `ansible.posix.sysctl`; значения
+  применяет handler `sysctl -p`, только при изменении файла и не внутри
+  контейнеров.
+- BBR: `/etc/sysctl.d/99-bbr.conf` с `fq` и `bbr`; на реальном хосте загружаются
+  модули `tcp_bbr` и `sch_fq`.
+- IPv6 (`disable_ipv6`, по умолчанию `true`): `/etc/sysctl.d/99-disable-ipv6.conf`
+  и `ipv6.disable=1` в командной строке ядра (drop-in
+  `/etc/default/grub.d/99-disable-ipv6.cfg` + `update-grub`). При `false` файлы и
+  параметр удаляются.
+- Сетевые sysctl (`/etc/sysctl.d/99-hardening.conf`): `rp_filter` (по умолчанию
+  loose, `kernel_rp_filter`), SYN cookies, защита от source routing и ICMP
+  redirects, `icmp_echo_ignore_broadcasts`, `kernel.dmesg_restrict`,
+  `fs.suid_dumpable`. `log_martians` по умолчанию выключен. `tcp_syn_retries`
+  больше не задаётся (из старых конфигов удаляется). `net.ipv4.ip_forward`
+  намеренно **не** отключается: он нужен Docker.
+- Контейнером считается только гость (`virtualization_role == guest` и тип
+  `lxc`/`docker`/`podman`/`containerd`/`systemd-nspawn`): на голом сервере с
+  Docker kernel-настройки применяются. В контейнерах конфиги пишутся, но
+  применение пропускается, потому что ядром управляет хост (IPv6 применяется:
+  это параметр сетевого namespace).
+
+### zram
+
+- `/etc/default/zramswap` (пакет `zram-tools`): `ALGO=zstd`, `PERCENT=50`,
+  `PRIORITY=100`; служба включается, если доступен модуль или устройство zram.
+- В контейнерах zram не запускается, даже если модуль виден.
+
+### Docker (официальный Docker CE, не `docker.io`)
+
+- GPG-ключ Docker в `/etc/apt/keyrings/docker.asc`, репозиторий с
+  `VERSION_CODENAME` и `dpkg --print-architecture`.
+- Удаляются конфликтующие пакеты дистрибутива (`docker.io`, `podman`, `runc` и
+  т. п.), ставятся `docker-ce`, `docker-ce-cli`, `containerd.io`,
+  `docker-buildx-plugin`, `docker-compose-plugin`.
+- `/etc/docker/daemon.json`: ротация логов (`max-size`, `max-file`),
+  `live-restore`; опционально `"ip"` (`docker_default_bind_ip`) и
+  `"no-new-privileges"` (`docker_no_new_privileges`).
+- `admin_user` добавляется в группу `docker` при `docker_add_admin_to_group=true`
+  (нужен новый логин).
+
+## SSH
+
+Роль `ssh` по умолчанию ничего не меняет: порт 22, вход по логину и паролю
+включён. Роль `base` гарантирует, что `openssh-server` установлен. Всё описанное
+ниже применяется только если соответствующие `ssh_*` заданы в `vars.yml`. SSH
+при этом защищён fail2ban независимо от роли `ssh`.
+
+При `ssh_harden: true` роль пишет drop-in
 `/etc/ssh/sshd_config.d/00-ansible-hardening.conf` (читается первым, поэтому
-перекрывает, например, файлы cloud-init): `PermitRootLogin`, `PubkeyAuthentication`,
-`PasswordAuthentication`, `MaxAuthTries`, `X11Forwarding`. Порт можно сменить
-(`ssh_port`, см. «Расширенная настройка SSH»).
-Конфигурация проверяется `sshd -t`, применяется через `reload`
-(текущие сессии не разрываются). Для отключения паролей в `vars.yml`:
+перекрывает, например, файлы cloud-init): `PermitRootLogin`,
+`PubkeyAuthentication`, `PasswordAuthentication`, `MaxAuthTries`,
+`X11Forwarding`. Конфигурация проверяется `sshd -t` и применяется через `reload`,
+текущие сессии не разрываются. `ssh_harden: false` удаляет drop-in. Для отключения
+паролей:
 
 ```yaml
 ssh_harden: true
@@ -445,164 +511,30 @@ admin_user_authorized_keys:
   - ssh-ed25519 AAAA... me@laptop
 ```
 
-Плейбук откажется отключать пароли, если у `admin_user` нет непустого
-`authorized_keys` (защита от потери доступа). `ssh_harden: false` удаляет drop-in.
-
-### Firewall
-
-- Firewall по умолчанию **выключен**: роль срабатывает при `firewall_enabled: true`
-  в `vars.yml`; описание ниже относится к включённой роли. UFW: default incoming `deny`, outgoing `allow`, routed `deny`. Порт SSH
-  (`ssh_port`, по умолчанию `22/tcp`) разрешён явно, с `limit` (не более 6 новых
-  подключений за 30 секунд с одного адреса; отключается
-  `firewall_ssh_rate_limit: false`).
-- `firewall_allowed_ports` добавляет произвольные порты; поле `from`
-  ограничивает источник.
-- Правила для опубликованных портов Docker UFW не получает: Docker обходит UFW,
-  поэтому используйте `docker_default_bind_ip: 127.0.0.1` (см. «Безопасность и
-  ограничения»).
-
-### fail2ban
-
-- Роль `fail2ban` ставит `fail2ban` и `python3-systemd` и настраивает один jail,
-  `sshd`: он читает журнал systemd (backend `systemd`), поэтому `rsyslog` и
-  `/var/log/auth.log` не нужны. SSH защищён всегда, независимо от роли `ssh`.
-- Конфигурация лежит в `/etc/fail2ban/jail.d/zz-ansible.local` (`.local` читается
-  после всех `.conf`, поэтому перекрывает значения Debian/Ubuntu по умолчанию):
-  `maxretry`, `findtime`, `bantime`, `ignoreip`, порт SSH (`ssh_port`) и режим
-  фильтра. Срок хранения истории банов — в `/etc/fail2ban/fail2ban.d/zz-ansible.local`.
-- Адрес банится на `fail2ban_bantime` (1 час) после `fail2ban_maxretry` (5)
-  неудачных входов в течение `fail2ban_findtime` (10 минут). Бан делает
-  стандартное действие дистрибутива (nftables/iptables), рядом с правилами UFW.
-- **Растущие баны:** каждый следующий бан того же адреса вдвое дольше
-  предыдущего (1 ч, 2 ч, 4 ч, ... до `fail2ban_bantime_maxtime`, по умолчанию
-  4 недели). Для этого история банов хранится `fail2ban_dbpurgeage` (5 недель).
-- **Режим `aggressive`** (`fail2ban_sshd_mode`) ловит не только неудачные входы,
-  но и сканеры, которые подключаются и обрываются, не дойдя до входа, и плохие
-  баннеры. Если это даёт ложные срабатывания (например, мониторинг, который
-  просто проверяет порт), добавьте его адрес в `fail2ban_ignore_ips` или
-  поставьте `normal`.
-- В исключения (`ignoreip`) всегда входит loopback; свои адреса и подсети
-  добавляйте в `fail2ban_ignore_ips`, чтобы опечатка в пароле не привела к бану.
-- Служба включается и запускается; плейбук ждёт, пока jail `sshd` станет
-  активным (`fail2ban-client status sshd`).
-
-### needrestart
-
-- Пакет `needrestart` (роль `base`) после обновлений находит службы, которые
-  всё ещё используют старые версии библиотек, и перезапускает их, чтобы
-  исправленные уязвимости не оставались в памяти до перезагрузки.
-- Конфигурация `/etc/needrestart/conf.d/zz-ansible.conf`: режим
-  `needrestart_mode` (`a`: автоматически) и `needrestart_skip_services`. Docker и
-  containerd по умолчанию не перезапускаются автоматически: это может остановить
-  контейнеры.
-- Новое ядро и обновление `libc` так по-прежнему требуют перезагрузки:
-  needrestart её не делает, а плейбук сообщает об этом в итогах.
-
-### BBR, IPv6 и sysctl hardening
-
-- Файлы `/etc/sysctl.d/*.conf` ведутся модулем `ansible.posix.sysctl`
-  (формат `ключ=значение`); значения применяет handler `sysctl -p`, только при
-  изменении файла и не внутри контейнеров.
-- BBR: `/etc/sysctl.d/99-bbr.conf` с `fq` и `bbr`; на реальном хосте
-  загружаются модули `tcp_bbr` и `sch_fq`.
-- IPv6 (`disable_ipv6`, по умолчанию `true`): `/etc/sysctl.d/99-disable-ipv6.conf`
-  и `ipv6.disable=1` в командной строке ядра (drop-in
-  `/etc/default/grub.d/99-disable-ipv6.cfg` + `update-grub`).
-  При `false` файлы и параметр удаляются.
-- Сетевые sysctl (`/etc/sysctl.d/99-hardening.conf`): `rp_filter`
-  (по умолчанию loose, `kernel_rp_filter`), SYN cookies, защита от source
-  routing и ICMP redirects, `icmp_echo_ignore_broadcasts`,
-  `kernel.dmesg_restrict`, `fs.suid_dumpable`. `log_martians` по умолчанию
-  выключен. `tcp_syn_retries` больше не задаётся (он влияет только на
-  исходящие соединения; из старых конфигов удаляется).
-  `net.ipv4.ip_forward` намеренно **не** отключается — он нужен Docker.
-- Контейнером считается только гость (`virtualization_role == guest` и тип
-  `lxc`/`docker`/`podman`/`containerd`/`systemd-nspawn`): на голом сервере с
-  Docker kernel-настройки применяются. В контейнерах конфиги пишутся, но
-  применение пропускается — ядром управляет хост (IPv6 применяется, это
-  параметр сетевого namespace).
-
-### zram
-
-- `/etc/default/zramswap` (пакет `zram-tools`) — `ALGO=zstd`, `PERCENT=50`,
-  `PRIORITY=100`; сервис включается, если доступен модуль/устройство zram.
-- В контейнерах zram не запускается, даже если модуль виден.
-
-### Docker (официальный Docker CE, не `docker.io`)
-
-- GPG-ключ Docker в `/etc/apt/keyrings/docker.asc`, репозиторий с
-  `VERSION_CODENAME` и `dpkg --print-architecture`.
-- Удаляются конфликтующие пакеты дистрибутива (`docker.io`, `podman`, `runc`
-  и т. п.), ставятся `docker-ce`, `docker-ce-cli`, `containerd.io`,
-  `docker-buildx-plugin`, `docker-compose-plugin`.
-- `/etc/docker/daemon.json`: ротация логов (`max-size`, `max-file`),
-  `live-restore`; опционально `"ip"` (`docker_default_bind_ip`) и
-  `"no-new-privileges"` (`docker_no_new_privileges`).
-- `admin_user` добавляется в группу `docker` при
-  `docker_add_admin_to_group=true` (нужен новый логин).
-
-### Sudo
-
-- Проверяется членство в группе `sudo`.
-- Если пользователя нет, он создаётся с домашней директорией и `/bin/bash`.
-  Без `admin_user_password_hash` и `admin_user_authorized_keys` такая учётка
-  заблокирована — плейбук выводит предупреждение. Ключи ставятся через
-  `authorized_key`, хэш пароля применяется только при создании.
-- При `admin_user_sudo_nopasswd=true` создаётся
-  `/etc/sudoers.d/90-<user>` с `NOPASSWD:ALL`; файл проверяется
-  `visudo -cf`. При `false` (по умолчанию) этот файл удаляется.
-- Для `admin_user=root` членство в группе не требуется.
-
-## Предполётные проверки (preflight)
-
-Перед любыми изменениями роль `preflight` проверяет всё, что может оставить
-вас без доступа или оборвать запуск на полпути. Любая неудача **сразу
-останавливает весь запуск** (`any_errors_fatal`), система остаётся нетронутой:
-
-- версия ansible-core (2.15+), корректность `ssh_port`;
-- новый администратор может войти (ключ или пароль) и пользоваться `sudo`
-  (ключ без пароля требует `admin_user_sudo_nopasswd: true`);
-- отключение паролей SSH возможно только при наличии ключа у администратора;
-  `ssh_allow_users` обязан содержать администратора;
-- новый порт SSH не занят другой службой;
-- свободное место (`preflight_min_disk_mb`, 1024 МБ) и память
-  (`preflight_min_memory_mb`, 400 МБ);
-- доступен репозиторий Docker по HTTPS (`preflight_check_network: false`
-  отключает проверку).
-
-Только проверки, без изменений: добавьте к команде запуска `-e preflight_only=true`.
-
-## Теги
-
-Запуск части плейбука: `ansible-playbook site.yml --tags ssh,firewall`. Предполётные проверки, учётка
-администратора и итоговая сводка выполняются всегда.
-
-| Тег | Что выполняется |
-|---|---|
-| `base`, `ssh`, `firewall`, `fail2ban`, `kernel`, `docker` | одноимённые роли (`ssh` и `firewall` по умолчанию ничего не меняют, см. `vars.yml`) |
-| `docker_prune` | очистка Docker |
-| `hardening` | вся дополнительная защита |
-| `sysctl`, `sudo`, `pwquality`, `coredump`, `modules`, `banner`, `cron`, `mac`, `auditd`, `logrotate` | отдельные пункты защиты |
-
-## Расширенная настройка SSH
-
-Действует, когда соответствующие `ssh_*` заданы в `vars.yml`.
-
 | Переменная | Что делает |
 |---|---|
-| `ssh_port` | порт SSH. Правило firewall для него создаётся автоматически (UFW `limit`/`allow`), на Ubuntu 24.04 переопределяется `ssh.socket`; jail fail2ban тоже следует за портом. Правило для порта 22 остаётся, пока не включён `firewall_close_old_ssh_port: true`; тогда плейбук сначала проверяет, что sshd слушает новый порт |
-| `ssh_harden` + `ssh_password_auth: false` | запрет входа по паролю и root |
+| `ssh_port` | порт SSH. Правило firewall для него создаётся автоматически (UFW `limit`/`allow`), на Ubuntu 24.04 порт переопределяется в `ssh.socket`, jail fail2ban тоже следует за портом. Правило для порта 22 остаётся, пока не включён `firewall_close_old_ssh_port: true`; тогда плейбук сначала проверяет, что sshd слушает новый порт |
+| `ssh_harden` + `ssh_password_auth: false` | запрет входа по паролю (и root-входа при `ssh_permit_root_login: "no"`) |
 | `ssh_harden_extra` | `LoginGraceTime 30`, `ClientAliveInterval 300`, `ClientAliveCountMax 2`, `MaxSessions 10`, запрет agent forwarding. **TCP-forwarding остаётся разрешённым**, поэтому `ssh -L/-D`, `ProxyJump` и SSH-туннели работают |
 | `ssh_allow_users`, `ssh_allow_groups` | кто может входить |
 | `ssh_modern_crypto` | убирает слабое из списков по умолчанию (DH на конечных полях, CBC, SHA-1/MD5 MAC); пост-квантовый обмен ключами остаётся |
 | `harden_banner` | баннер до входа |
+
+Защита от потери доступа:
+
+- плейбук откажется отключать пароли, если у `admin_user` нет непустого
+  `authorized_keys`;
+- `ssh_allow_users` обязан содержать администратора;
+- `ssh_allow_groups` предполётной проверкой не проверяется (членство
+  администратора в группе заранее неизвестно): убедитесь, что он в нужной группе.
 
 Перед сменой порта откройте его и в firewall хостера и не закрывайте текущую
 сессию, пока не войдёте по новому порту.
 
 ## Дополнительная защита (всё выключено по умолчанию)
 
-Включается по пунктам в `vars.yml` и отключается обратно: выставьте `false` и запустите плейбук снова.
+Включается по пунктам в `vars.yml` и отключается обратно: выставьте `false` и
+запустите плейбук снова.
 
 - **`harden_sysctl`** — `kernel.kptr_restrict=2`, `kernel.yama.ptrace_scope=1`,
   `kernel.unprivileged_bpf_disabled=1`, `net.core.bpf_jit_harden=2`,
@@ -651,26 +583,116 @@ admin_user_authorized_keys:
   Тома не трогаются (только при `docker_prune_volumes: true`; это удаляет данные).
   `docker compose stop` старше недели тоже будет вычищен — тома при этом сохранятся.
 
-### Docker и firewall
+## Предполётные проверки (preflight)
 
-Правила UFW для опубликованных портов Docker не добавляются, а fail2ban защищает
-только SSH. Docker публикует порты через свои правила в обход UFW, поэтому
-задайте `docker_default_bind_ip: 127.0.0.1`: порты контейнеров будут доступны
-только самой машине, а наружу публикуйте нужное явно (`"0.0.0.0:443:443"` в
-compose).
+Перед любыми изменениями роль `preflight` проверяет всё, что может оставить вас
+без доступа или оборвать запуск на полпути. Любая неудача **сразу останавливает
+весь запуск**, система остаётся нетронутой:
+
+- версия ansible-core (2.15+), корректность `ssh_port`;
+- новый администратор может войти (ключ или пароль) и пользоваться `sudo`
+  (ключ без пароля требует `admin_user_sudo_nopasswd: true`);
+- отключение паролей SSH возможно только при наличии ключа у администратора;
+  `ssh_allow_users` содержит администратора;
+- новый порт SSH не занят другой службой;
+- свободное место (`preflight_min_disk_mb`, 1024 МБ) и память
+  (`preflight_min_memory_mb`, 400 МБ);
+- доступен репозиторий Docker по HTTPS (`preflight_check_network: false`
+  отключает проверку).
+
+Только проверки, без изменений: добавьте `-e preflight_only=true`.
+
+## Теги
+
+Запуск части плейбука: `ansible-playbook site.yml --tags ssh,firewall`.
+Предполётные проверки, учётка администратора и итоговая сводка выполняются
+всегда.
+
+| Тег | Что выполняется |
+|---|---|
+| `base`, `ssh`, `firewall`, `fail2ban`, `kernel`, `docker` | одноимённые роли (`ssh` и `firewall` по умолчанию ничего не меняют) |
+| `docker_prune` | очистка Docker |
+| `hardening` | вся дополнительная защита |
+| `sysctl`, `sudo`, `pwquality`, `coredump`, `modules`, `banner`, `cron`, `mac`, `auditd`, `logrotate` | отдельные пункты защиты |
+
+## Проверка результата
+
+Проверка выполняется в CI (`.github/workflows/idempotency.yml`): плейбук
+запускается дважды на чистом раннере Ubuntu 24.04 и в контейнерах Debian 13 и
+Ubuntu 24.04, второй запуск не должен ничего менять, затем `verify.yml` сверяет
+результат. Кроме того, в CI есть линтеры (`yamllint`, `ansible-lint`), негативный
+тест (специально ломаются fail2ban и UFW, `verify.yml` обязан это заметить) и
+еженедельный запуск по расписанию.
+
+### Итоги запуска
+
+После запуска на сервере есть файл `/etc/ansible-setup-summary.json`:
+
+```json
+{
+  "admin_home": "/home/labadmin",
+  "admin_user": "labadmin",
+  "auto_updates_enabled": true,
+  "fail2ban_bantime": "1h",
+  "distribution": "Debian",
+  "distribution_version": "13.7",
+  "docker_add_admin_to_group": true,
+  "firewall_allowed_ports": ["80/tcp", "443/tcp"],
+  "os_family": "Debian",
+  "reboot_required": false,
+  "ssh_harden": false,
+  "sudo_group": "sudo"
+}
+```
+
+(показана часть полей). Порты записываются как `порт/протокол`. Плейбук
+также печатает основные значения в задаче `Show setup summary`. `verify.yml`
+сверяет систему именно с этим файлом.
+
+### Плейбук verify.yml
+
+`verify.yml` только читает систему (ничего не настраивает) и проверяет:
+
+- установленные пакеты;
+- SSH: `sshd` слушает порт `ssh_port` (по умолчанию 22); при `ssh_harden=true`
+  проверяются `PasswordAuthentication` и `PermitRootLogin` из настроек
+  плейбука; при `ssh_harden_extra` и `ssh_modern_crypto` — их значения в
+  `sshd -T`;
+- firewall (только если UFW установлен, то есть включён `firewall_enabled`): UFW active, политика по умолчанию, порт SSH разрешён (`LIMIT` при
+  `firewall_ssh_rate_limit`), `firewall_allowed_ports` вместе с протоколом;
+- fail2ban: служба запущена, jail `sshd` активен, конфигурация на месте;
+- автообновления, `chrony`, лимит `journald`;
+- конфиги BBR, IPv6 и sysctl hardening (runtime-значения — на не-контейнере),
+  конфиг zram и активная служба (на не-контейнере);
+- Docker CE: служба, ответ daemon, `daemon.json`, членство в группе `docker`;
+- членство в группе `sudo`; наличие или отсутствие файла sudoers в
+  соответствии с `admin_user_sudo_nopasswd`;
+- отсутствие неожиданных внешних TCP-listener'ов: разрешены только порт SSH,
+  loopback и `firewall_allowed_ports`;
+- файлы включённых пунктов дополнительной защиты;
+- необходимость перезагрузки.
+
+Запуск:
+
+```bash
+ansible-playbook verify.yml
+```
+
+Каждая проверка печатается как `[PASS]` или `[FAIL]`; если есть хотя бы один
+`[FAIL]`, плейбук завершается с ошибкой.
 
 ## Откат изменений
 
 ### Плейбук rollback.yml
 
-Откатывает отдельные части настроек по тегам, вместо ручных команд:
+Откатывает отдельные части настроек по тегам:
 
 ```bash
 ansible-playbook rollback.yml -e rollback_confirm=yes --tags fail2ban,zram
 ```
 
-Меры предосторожности: без `-e rollback_confirm=yes` и хотя бы одного тега
-плейбук ничего не делает; откат «всего сразу» не предусмотрен.
+Без `-e rollback_confirm=yes` и хотя бы одного тега плейбук ничего не делает;
+отката «всего сразу» нет.
 
 | Тег | Что делает |
 |---|---|
@@ -683,23 +705,23 @@ ansible-playbook rollback.yml -e rollback_confirm=yes --tags fail2ban,zram
 
 Дополнительные ключи:
 
-- `-e rollback_purge_packages=true` — ещё и удалить пакеты (`fail2ban`,
+- `-e rollback_purge_packages=true`: ещё и удалить пакеты (`fail2ban`,
   `needrestart`, `zram-tools`, Docker CE с репозиторием и ключом).
-- `-e rollback_stop_docker=true` — остановить и отключить Docker (без ключа
+- `-e rollback_stop_docker=true`: остановить и отключить Docker (без ключа
   работающий Docker и его контейнеры не трогаются; `daemon.json` перестанет
   действовать после следующего перезапуска Docker).
 
 Данные Docker (`/var/lib/docker`) плейбук не удаляет никогда. Значения ядра,
 которые уже применены (BBR, sysctl, отключённый IPv6), возвращаются к
 умолчаниям дистрибутива после перезагрузки. CI проверяет `rollback.yml`: после
-отката файлы плейбука должны исчезнуть, а с `rollback_purge_packages=true` пакеты
-быть удалены.
+отката файлы плейбука должны исчезнуть, а с `rollback_purge_packages=true`
+пакеты должны быть удалены.
 
 ### Остальные настройки
 
-Основной способ для всего, что не покрыто `rollback.yml`: **вернуть переменную в
-`false` (или удалить) и запустить плейбук снова**, созданные файлы будут удалены.
-Часть эффектов видна только после перезагрузки.
+Основной способ для всего, что не покрыто `rollback.yml`: **вернуть переменную
+в `false` (или удалить) и запустить плейбук снова**, созданные файлы будут
+удалены. Часть эффектов видна только после перезагрузки.
 
 | Что откатить | Как |
 |---|---|
@@ -729,7 +751,30 @@ ansible-playbook rollback.yml -e rollback_confirm=yes --tags fail2ban,zram
 | `verify.yml`: BBR/zram не применены | это нормально в контейнере; на VM/железе — перезагрузитесь и проверьте снова |
 | Плейбук упал посередине | исправьте причину и запустите снова: он идемпотентен и продолжит с нужного места |
 
-## Структура
+## Безопасность и ограничения
+
+- Проверка идемпотентности: `.github/workflows/idempotency.yml` дважды запускает
+  плейбук на чистом раннере (профили `default` и `hardened` из `ci/`); второй
+  запуск должен дать `changed=0`.
+- SSH по умолчанию остаётся в конфигурации дистрибутива: порт 22, вход по
+  паролю включён (fail2ban банит перебор, а UFW при включении ограничивает
+  частоту подключений). Для продакшена включите `ssh_harden` с
+  `ssh_password_auth: false` и ключами.
+- fail2ban не банит loopback и адреса из `fail2ban_ignore_ips`. Добавьте туда
+  свои management-адреса, чтобы опечатки в пароле не привели к блокировке.
+- **Docker обходит UFW:** он публикует порты через собственные iptables/nftables-
+  правила, а fail2ban защищает только SSH. Чтобы опубликованные порты не были
+  видны из интернета, задайте `docker_default_bind_ip: 127.0.0.1` и публикуйте
+  нужное явно (`"0.0.0.0:443:443"` или `"192.168.1.10:8080:80"` в compose);
+  иначе ограничивайте их правилами `DOCKER-USER`.
+- `NOPASSWD` выключен по умолчанию; включайте только для аккаунта, который
+  входит по ключу.
+- `live-restore` сохраняет контейнеры при перезапуске Docker daemon, но не
+  заменяет мониторинг и обновление контейнеров.
+- Плейбук не открывает порты автоматически для контейнеров: используйте
+  `firewall_allowed_ports`.
+
+## Структура проекта
 
 ```
 .
@@ -754,26 +799,3 @@ ansible-playbook rollback.yml -e rollback_confirm=yes --tags fail2ban,zram
     ├── kernel/        # BBR, IPv6, sysctl hardening, zram
     └── docker/        # официальный Docker CE и daemon.json
 ```
-
-## Безопасность и ограничения
-
-- Проверка идемпотентности: `.github/workflows/idempotency.yml` дважды запускает
-  плейбук на чистом раннере (профили `default` и `hardened` из `ci/`); второй
-  запуск должен дать `changed=0`.
-- SSH по умолчанию остаётся в конфигурации дистрибутива: порт 22, вход по
-  паролю включён (UFW ограничивает частоту подключений, fail2ban банит
-  перебор). Для продакшена включите `ssh_harden` с `ssh_password_auth: false`
-  и ключами.
-- fail2ban не банит loopback и адреса из `fail2ban_ignore_ips`. Добавьте сюда
-  свои management-адреса, чтобы опечатки в пароле не привели к блокировке.
-- Docker публикует порты через свои iptables/nftables-правила в обход
-  UFW. Чтобы опубликованные порты не были видны из интернета по
-  умолчанию, задайте `docker_default_bind_ip: 127.0.0.1` и открывайте нужное
-  явно (`"0.0.0.0:443:443"` в compose); иначе ограничивайте их правилами
-  `DOCKER-USER`.
-- `NOPASSWD` выключен по умолчанию; включайте только для аккаунта, который
-  входит по ключу.
-- `live-restore` сохраняет контейнеры при перезапуске Docker daemon, но не
-  заменяет собой мониторинг и обновление контейнеров.
-- Плейбук не открывает порты автоматически для контейнеров — используйте
-  `firewall_allowed_ports`.
