@@ -10,9 +10,9 @@
 # ---------------------------------------------------------------------------
 # Адреса и подсети, которые fail2ban никогда не заблокирует (ваш домашний/офисный
 # IP, VPN, домашняя сеть). Loopback игнорируется всегда.
-fail2ban_ignore_ips: []
-#  - 203.0.113.10
-#  - 192.168.1.0/24
+# fail2ban_ignore_ips:
+#   - 203.0.113.10
+#   - 192.168.1.0/24
 # Бан после fail2ban_maxretry неудачных входов за fail2ban_findtime, на fail2ban_bantime.
 # fail2ban_maxretry: 5
 # fail2ban_findtime: 10m
@@ -69,9 +69,7 @@ fail2ban_ignore_ips: []
 
 # sshd по умолчанию не трогается: роль ssh действует только на те ssh_* ниже,
 # которые вы раскомментируете.
-# Закрыть вход по паролю: ssh_harden: true, ssh_password_auth: false,
-# ssh_permit_root_login: "no" (сначала проверьте вход по ключу).
-# Жёсткая настройка sshd. Включайте ПОСЛЕ проверки входа по ключу.
+# Закрыть вход по паролю и root-вход: включайте ПОСЛЕ проверки входа по ключу.
 # ssh_harden: true
 # ssh_password_auth: false
 # ssh_permit_root_login: "no"

@@ -35,7 +35,7 @@
           - admin_user is defined
           - admin_user | length > 0
         fail_msg: >-
-          admin_user resolved to an empty value. Pass -e admin_user=<name>.
+          admin_user resolved to an empty value. Set admin_user in vars.yml.
       tags: [always]
 
     - name: Assert that extra firewall ports have a port number and a valid protocol
@@ -47,10 +47,9 @@
           firewall_allowed_ports entries must be mappings with a "port" key and
           an optional "proto" of tcp or udp; got {{ item | to_json }}.
       loop: "{{ firewall_allowed_ports }}"
-
-    # "80/tcp", "443/udp", ...: used by the summary and by verify.yml.
       tags: [always]
 
+    # "80/tcp", "443/udp", ...: used by the summary and by verify.yml.
     - name: Normalise the extra firewall ports
       ansible.builtin.set_fact:
         firewall_allowed_specs: >-
@@ -62,11 +61,10 @@
     - name: Initialize the reboot-required flag
       ansible.builtin.set_fact:
         reboot_required: false
+      tags: [always]
 
     # Checks everything that could lock you out or fail half-way, before any
     # change is made. -e preflight_only=true stops right after it.
-      tags: [always]
-
     - name: Run the pre-flight checks
       ansible.builtin.import_role:
         name: preflight

@@ -736,11 +736,11 @@ ansible-playbook rollback.yml -e rollback_confirm=yes --tags fail2ban,zram
 ├── ansible.cfg
 ├── inventory.ini
 ├── site.yml
-├── group_vars/all.yml
+├── group_vars/all.yml         # общие переменные (admin_user*, firewall, основные ssh_*)
 ├── requirements.yml
-├── vars.yml           # справочник по всем настройкам (копируется в vars.yml)
+├── vars.yml                   # ваши настройки: подключается к site.yml автоматически, перебивает inventory
 ├── verify.yml                 # проверка результата (читает систему, ничего не меняет)
-├── rollback.yml               # откат частей настроек по тегам (ufw, fail2ban, sysctl, zram, docker)
+├── rollback.yml               # откат частей настроек по тегам (ufw, fail2ban, needrestart, sysctl, zram, docker)
 ├── ci/                        # профили и annotate.py для проверки идемпотентности в CI
 ├── .github/workflows/idempotency.yml
 └── roles/                     # у каждой роли свои defaults/main.yml
