@@ -1,4 +1,6 @@
 ---
+# UFW is tested in CI: the firewall role is off by default.
+firewall_enabled: true
 # Default settings: what a plain run does. The admin user and SSH are left
 # alone: the runner user is not touched and sshd keeps its configuration.
 # admin_user: runner

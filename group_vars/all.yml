@@ -44,6 +44,11 @@ admin_user_authorized_keys: []
 admin_user_sudo_nopasswd: false
 
 # ---------------------------------------------------------------------------
+# Firewall (UFW). Off by default: set firewall_enabled: true in vars.yml.
+# ---------------------------------------------------------------------------
+firewall_enabled: false
+
+# ---------------------------------------------------------------------------
 # Firewall: extra ports (used by pre_tasks, firewall role and the summary)
 # ---------------------------------------------------------------------------
 # Each entry is a mapping. "proto" defaults to tcp, "from" to any source.

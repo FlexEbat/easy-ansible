@@ -22,19 +22,18 @@ Ansible-плейбук, который за один запуск приводи
 1. Проверяет ОС и обновляет все пакеты (`apt dist-upgrade`).
 2. Ставит нужные программы: `sudo`, `curl`, `wget`, `git`, `mtr`,
    `chrony`, `zram-tools`, `fail2ban`, `needrestart` и официальный `Docker CE`; включает автообновления.
-3. Настройка firewall (UFW) **выключена**: роль `firewall` закомментирована в
-   `site.yml`, и плейбук firewall не трогает. Чтобы включить UFW (входящие
-   закрыты, открыты SSH и порты из `firewall_allowed_ports`), раскомментируйте
-   строку роли `firewall` в `site.yml`.
+3. Firewall (UFW) по умолчанию **выключен**: плейбук его не трогает. Чтобы
+   включить, раскомментируйте `firewall_enabled: true` в `vars.yml`: тогда входящие
+   закрываются, открываются SSH и порты из `firewall_allowed_ports`.
 4. Включает fail2ban для SSH (jail `sshd`): адрес, с которого несколько раз
    подряд не удалось войти, банится на время. Ваши адреса можно внести в исключения.
 5. Включает BBR, защитные сетевые sysctl, zram-swap, лимит журнала `journald`;
    IPv6 по умолчанию отключается (можно оставить).
 6. Проверяет `admin_user` в группе `sudo`; если пользователя нет — создаёт
    его (с паролем и/или SSH-ключами, если они заданы).
-7. Настройка sshd **выключена**: роль `ssh` закомментирована в `site.yml`, и
-   плейбук конфигурацию SSH не трогает. Чтобы закрыть вход по паролю, сменить
-   порт и т. п., раскомментируйте строку роли `ssh` в `site.yml`.
+7. Конфигурацию sshd плейбук по умолчанию **не меняет**. Закрыть вход по
+   паролю, сменить порт и т. п. можно настройками `ssh_*` в `vars.yml`: роль `ssh`
+   действует только на то, что вы там раскомментируете.
 8. Сообщает, нужна ли перезагрузка, и сохраняет итоги в
    `/etc/ansible-setup-summary.json`; `verify.yml` проверяет результат.
 
@@ -86,8 +85,7 @@ ansible-playbook site.yml
 | `ansible-playbook verify.yml` | проверить результат |
 | `ansible-playbook rollback.yml -e rollback_confirm=yes --tags fail2ban` | откатить часть настроек (см. «Откат изменений») |
 
-Чтобы закрыть вход по паролю и root-вход в SSH, раскомментируйте роль `ssh` в
-`site.yml` и в `vars.yml` задайте `ssh_harden: true`, `ssh_password_auth: false`,
+Чтобы закрыть вход по паролю и root-вход в SSH, задайте в `vars.yml` `ssh_harden: true`, `ssh_password_auth: false`,
 `ssh_permit_root_login: "no"` (сначала проверьте вход по ключу!).
 
 ## Запуск на домашнем компьютере или домашнем сервере
@@ -115,7 +113,7 @@ ansible-playbook verify.yml
 | Что | Переменная |
 |---|---|
 | ваша домашняя сеть, чтобы fail2ban её не банил | `fail2ban_ignore_ips: [192.168.1.0/24]` |
-| порты, к которым подключаются из дома (например, Samba), нужна включённая роль `firewall` | `firewall_allowed_ports: [{port: 445, proto: tcp, from: 192.168.1.0/24}]` |
+| порты, к которым подключаются из дома (например, Samba), нужен `firewall_enabled: true` | `firewall_allowed_ports: [{port: 445, proto: tcp, from: 192.168.1.0/24}]` |
 | оставить IPv6, если он нужен сети | `disable_ipv6: false` |
 | порты Docker только на localhost | `docker_default_bind_ip: 127.0.0.1` |
 
@@ -187,7 +185,7 @@ docker_default_bind_ip: 127.0.0.1
 ssh admin@203.0.113.10        # должно пустить по ключу, без пароля
 ```
 
-Затем раскомментируйте роль `ssh` в `site.yml`, в `vars.yml` задайте
+Затем в `vars.yml` задайте
 
 ```yaml
 ssh_harden: true
@@ -229,7 +227,7 @@ ansible-playbook -i prod.ini verify.yml
   группа `[local]`, а в плейбуке `hosts: all`: запуск с ним настроил бы заодно и
   ваш ноутбук.
 - Пароль `sudo` для `ansible_user` плейбук спросит сам (при `NOPASSWD` нажмите Enter).
-- Закрыть вход по паролю: раскомментируйте роль `ssh` в `site.yml` и задайте
+- Закрыть вход по паролю: задайте в `vars.yml`
   `ssh_harden`, `ssh_password_auth: false`, `ssh_permit_root_login: "no"` в `vars.yml`.
 - Дополнительно проверьте firewall **у хостера** (облачные security groups):
   порты должны быть открыты и там.
@@ -241,7 +239,7 @@ ansible-playbook -i prod.ini verify.yml
 
 | Что нужно | Как |
 |---|---|
-| открыть порт (нужна включённая роль `firewall`) | добавить запись в `firewall_allowed_ports` |
+| открыть порт (нужен `firewall_enabled: true`) | добавить запись в `firewall_allowed_ports` |
 | не банить свой адрес | добавить его в `fail2ban_ignore_ips` |
 | оставить IPv6 | `disable_ipv6: false` (конфиги удалятся, IPv6 вернётся после перезагрузки) |
 | выключить автообновления | `auto_updates_enabled: false` |
@@ -307,7 +305,7 @@ Ubuntu 24.04, второй запуск не должен ничего меня�
   проверяются `PasswordAuthentication` и `PermitRootLogin` из настроек
   плейбука; при `ssh_harden_extra` и `ssh_modern_crypto` — их значения в
   `sshd -T`;
-- firewall (только если UFW установлен, то есть роль `firewall` включена): UFW active, политика по умолчанию, порт SSH разрешён (`LIMIT` при
+- firewall (только если UFW установлен, то есть включён `firewall_enabled`): UFW active, политика по умолчанию, порт SSH разрешён (`LIMIT` при
   `firewall_ssh_rate_limit`), `firewall_allowed_ports` вместе с протоколом;
 - fail2ban: служба запущена, jail `sshd` активен, конфигурация на месте;
 - автообновления, `chrony`, лимит `journald`;
@@ -373,7 +371,7 @@ ansible-playbook verify.yml
 | `docker_log_max_size` / `docker_log_max_file` | `10m` / `3` | ротация логов Docker |
 | `docker_live_restore` | `true` | не останавливать контейнеры при рестарте daemon |
 
-Пример дополнительных портов (в `vars.yml`, нужна включённая роль `firewall`):
+Пример дополнительных портов (в `vars.yml`, нужен `firewall_enabled: true`):
 
 ```yaml
 firewall_allowed_ports:
@@ -423,9 +421,9 @@ firewall_allowed_ports:
 
 ### SSH
 
-Роль `ssh` по умолчанию выключена (закомментирована в `site.yml`): всё, что
-описано ниже и в разделе «Расширенная настройка SSH», работает только после
-её включения.
+Роль `ssh` по умолчанию ничего не меняет: всё, что описано ниже и в разделе
+«Расширенная настройка SSH», применяется только если соответствующие `ssh_*`
+заданы в `vars.yml`.
 
 По умолчанию плейбук не изменяет конфигурацию `sshd`: порт 22, вход по логину и
 паролю включён. Роль `base` гарантирует, что `openssh-server` установлен, а
@@ -452,8 +450,8 @@ admin_user_authorized_keys:
 
 ### Firewall
 
-- Роль `firewall` по умолчанию **выключена** (закомментирована в `site.yml`);
-  описание ниже относится к включённой роли. UFW: default incoming `deny`, outgoing `allow`, routed `deny`. Порт SSH
+- Firewall по умолчанию **выключен**: роль срабатывает при `firewall_enabled: true`
+  в `vars.yml`; описание ниже относится к включённой роли. UFW: default incoming `deny`, outgoing `allow`, routed `deny`. Порт SSH
   (`ssh_port`, по умолчанию `22/tcp`) разрешён явно, с `limit` (не более 6 новых
   подключений за 30 секунд с одного адреса; отключается
   `firewall_ssh_rate_limit: false`).
@@ -581,14 +579,14 @@ admin_user_authorized_keys:
 
 | Тег | Что выполняется |
 |---|---|
-| `base`, `ssh`, `firewall`, `fail2ban`, `kernel`, `docker` | одноимённые роли (`ssh` по умолчанию выключена в `site.yml`) |
+| `base`, `ssh`, `firewall`, `fail2ban`, `kernel`, `docker` | одноимённые роли (`ssh` и `firewall` по умолчанию ничего не меняют, см. `vars.yml`) |
 | `docker_prune` | очистка Docker |
 | `hardening` | вся дополнительная защита |
 | `sysctl`, `sudo`, `pwquality`, `coredump`, `modules`, `banner`, `cron`, `mac`, `auditd`, `logrotate` | отдельные пункты защиты |
 
 ## Расширенная настройка SSH
 
-Требует включённой роли `ssh`: раскомментируйте её в `site.yml`.
+Действует, когда соответствующие `ssh_*` заданы в `vars.yml`.
 
 | Переменная | Что делает |
 |---|---|

@@ -1,4 +1,6 @@
 ---
+# UFW is tested in CI: the firewall role is off by default.
+firewall_enabled: true
 # Everything optional switched on, except the admin user and anything that
 # touches SSH (ssh_*, the login banner): those are left alone (commented
 # out), so CI does not touch the runner user or sshd.

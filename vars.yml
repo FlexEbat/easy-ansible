@@ -33,9 +33,9 @@ fail2ban_ignore_ips: []
 # Службы, которые никогда не перезапускаются автоматически (перезапуск Docker может остановить контейнеры).
 # needrestart_skip_services: [docker, containerd]
 
-# ВНИМАНИЕ: настройка UFW выключена, роль firewall закомментирована в site.yml,
-# и все firewall_* ниже ничего не делают. Чтобы ими пользоваться, раскомментируйте
-# строку `- {role: firewall, tags: [firewall]}` в site.yml.
+# UFW по умолчанию выключен (плейбук firewall не трогает). Чтобы настроить его,
+# раскомментируйте firewall_enabled; тогда действуют и firewall_* ниже.
+# firewall_enabled: true
 # Дополнительные порты. "from" ограничивает источник, "proto" — tcp (по умолчанию) или udp.
 # firewall_allowed_ports:
 #   - {port: 80}
@@ -67,9 +67,8 @@ fail2ban_ignore_ips: []
 # auto_reboot: true
 # auto_reboot_time: "04:00"
 
-# ВНИМАНИЕ: настройка sshd выключена, роль ssh закомментирована в site.yml, и
-# все ssh_* ниже ничего не делают. Чтобы ими пользоваться, раскомментируйте
-# строку `- {role: ssh, tags: [ssh]}` в site.yml.
+# sshd по умолчанию не трогается: роль ssh действует только на те ssh_* ниже,
+# которые вы раскомментируете.
 # Закрыть вход по паролю: ssh_harden: true, ssh_password_auth: false,
 # ssh_permit_root_login: "no" (сначала проверьте вход по ключу).
 # Жёсткая настройка sshd. Включайте ПОСЛЕ проверки входа по ключу.

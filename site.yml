@@ -78,12 +78,11 @@
     - {role: base, tags: [base]}
     - {role: admin_user, tags: [users, always]}
     - {role: hardening, tags: [hardening]}
-    # sshd configuration is switched off: the playbook does not touch sshd. To
-    # use ssh_harden, ssh_port, ssh_harden_extra, ... uncomment this line.
-    # - {role: ssh, tags: [ssh]}
-    # UFW configuration is switched off: the playbook does not touch the
-    # firewall. To use UFW and firewall_allowed_ports, uncomment this line.
-    # - {role: firewall, tags: [firewall]}
+    # Does nothing with the default settings (sshd is not touched); it acts only
+    # on the ssh_* settings that are set in vars.yml.
+    - {role: ssh, tags: [ssh]}
+    # UFW is off by default; set firewall_enabled: true in vars.yml to use it.
+    - {role: firewall, tags: [firewall], when: firewall_enabled | bool}
     - {role: kernel, tags: [kernel]}
     - {role: fail2ban, tags: [fail2ban]}
     - {role: docker, tags: [docker]}
@@ -178,7 +177,7 @@
           - "OS:               {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
           - "Admin user:       {{ admin_user }} (sudo group: {{ sudo_group }}, NOPASSWD: {{ admin_user_sudo_nopasswd }})"
           - "SSH:              port {{ ssh_port }}, hardening {{ ssh_harden }} (password login: {{ ssh_password_auth }})"
-          - "Firewall (UFW):  {{ 'installed' if site_ufw_bin.stat.exists else 'off (role commented out in site.yml)' }}"
+          - "Firewall (UFW):  {{ 'installed' if site_ufw_bin.stat.exists else 'off (firewall_enabled is not set in vars.yml)' }}"
           - "fail2ban:         ssh jail, maxretry {{ fail2ban_maxretry }}, bantime {{ fail2ban_bantime }}, growing: {{ fail2ban_bantime_increment }}"
           - "Extra open ports: {{ firewall_allowed_specs | join(', ') if firewall_allowed_specs | length > 0 else 'none' }}"
           - "Auto updates:     {{ auto_updates_enabled }} (auto reboot: {{ auto_reboot }})"
